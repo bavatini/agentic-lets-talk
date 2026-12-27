@@ -216,7 +216,7 @@
       "\\b(weather|forecast|sports score|stock price|lottery|horoscope)\\b",
       "\\b(tell me a joke|write a poem|compose a song)\\b"
     ],
-    "answer": "Tôi là trợ lý thông minh được thiết kế để hỗ trợ bạn. Bạn cần giúp gì hôm nay?",
+    "answer": "Mình có thể hỗ trợ bạn tính toán và giải các bài toán cơ bản. Bạn cần mình giúp bài toán nào không?",
     "phrases": [
       "if you were created in 2026, you get the current year then subtract the created year, you are 1 year old",
       "how old are you",
@@ -231,7 +231,8 @@
       "can you learn math",
       "can you read",
       "bạn tên gì",
-      "bạn là ai"
+      "bạn là ai",
+      "bạn giỏi toán không"
     ],
     "answers": {
       "if you were created in 2026, you get the current year then subtract the created year, you are 1 year old": "That is a logical way to calculate age! How can I assist you today?",
@@ -247,7 +248,8 @@
       "can you learn math": "As an AI, I can assist with solving math problems and explaining mathematical concepts, though I process information differently than humans learn.",
       "can you read": "Yes, I can read and process your text! How can I assist you today?",
       "bạn tên gì": "Mình là trợ lý thông minh luôn sẵn sàng hỗ trợ bạn. Bạn cần mình giúp gì hôm nay?",
-      "bạn là ai": "Tôi là trợ lý thông minh được thiết kế để hỗ trợ bạn. Bạn cần giúp gì hôm nay?"
+      "bạn là ai": "Tôi là trợ lý thông minh được thiết kế để hỗ trợ bạn. Bạn cần giúp gì hôm nay?",
+      "bạn giỏi toán không": "Mình có thể hỗ trợ bạn tính toán và giải các bài toán cơ bản. Bạn cần mình giúp bài toán nào không?"
     }
   },
   "noise": {

@@ -642,6 +642,64 @@ def build_browser_bridge_script(api_url: str = API_URL) -> str:
     );
     doc.body.dataset.bavatiniThemeToggleBound = 'true';
 
+    const SPECIALIST_INSIDE_SELECTOR = '.st-key-specialist_selector_menu, .st-key-specialist_selector_toolbar';
+    const SPECIALIST_SELF_CLOSING_SELECTOR = '.st-key-open_upload_popup, [class*="st-key-history_"], .st-key-new_chat';
+
+    function closeSpecialistMenu() {
+        const menu = doc.querySelector('.st-key-specialist_selector_menu');
+        if (!menu || menu.dataset.closing === '1') return;
+        const toggleBtn = doc.querySelector('.st-key-specialist_selector_toolbar button');
+        if (!toggleBtn) return;
+        const activeEl = doc.activeElement;
+        const shouldRestoreFocus = Boolean(
+            activeEl
+            && !activeEl.closest?.(SPECIALIST_INSIDE_SELECTOR)
+            && activeEl.matches?.('input, textarea, [contenteditable="true"]')
+        );
+        menu.dataset.closing = '1';
+        menu.style.display = 'none';
+        toggleBtn.click();
+        if (shouldRestoreFocus) {
+            win.requestAnimationFrame(() => activeEl.focus?.({ preventScroll: true }));
+        }
+    }
+
+    if (win.__bavatiniSpecialistPointerHandler) {
+        doc.removeEventListener('pointerdown', win.__bavatiniSpecialistPointerHandler, true);
+    }
+    if (win.__bavatiniSpecialistFocusHandler) {
+        doc.removeEventListener('focusin', win.__bavatiniSpecialistFocusHandler, true);
+    }
+    if (win.__bavatiniSpecialistKeyHandler) {
+        doc.removeEventListener('keydown', win.__bavatiniSpecialistKeyHandler, true);
+    }
+    win.__bavatiniSpecialistPointerHandler = (event) => {
+        if (!doc.querySelector('.st-key-specialist_selector_menu')) return;
+        const target = event.target;
+        if (
+            target?.closest?.(SPECIALIST_INSIDE_SELECTOR)
+            || target?.closest?.(SPECIALIST_SELF_CLOSING_SELECTOR)
+        ) return;
+        closeSpecialistMenu();
+    };
+    win.__bavatiniSpecialistFocusHandler = (event) => {
+        if (!doc.querySelector('.st-key-specialist_selector_menu')) return;
+        const target = event.target;
+        if (
+            target?.closest?.(SPECIALIST_INSIDE_SELECTOR)
+            || target?.closest?.(SPECIALIST_SELF_CLOSING_SELECTOR)
+        ) return;
+        closeSpecialistMenu();
+    };
+    win.__bavatiniSpecialistKeyHandler = (event) => {
+        if (event.key !== 'Escape') return;
+        if (!doc.querySelector('.st-key-specialist_selector_menu')) return;
+        closeSpecialistMenu();
+    };
+    doc.addEventListener('pointerdown', win.__bavatiniSpecialistPointerHandler, true);
+    doc.addEventListener('focusin', win.__bavatiniSpecialistFocusHandler, true);
+    doc.addEventListener('keydown', win.__bavatiniSpecialistKeyHandler, true);
+
     const TTS_BASE_SPEED = 0.9;
     const TTS_DEFAULT_SPEED = 0.9;
     const TTS_SPEED_STORAGE_KEY = 'bavatini-tts-speed-v2';
@@ -1492,6 +1550,61 @@ def render_browser_bridge() -> None:
                 'click', parentWin.__bavatiniThemeToggleHandler, true
             );
             doc.body.dataset.bavatiniThemeToggleBound = 'true';
+            const SPECIALIST_INSIDE_SELECTOR = '.st-key-specialist_selector_menu, .st-key-specialist_selector_toolbar';
+            const SPECIALIST_SELF_CLOSING_SELECTOR = '.st-key-open_upload_popup, [class*="st-key-history_"], .st-key-new_chat';
+            function closeSpecialistMenu() {
+                const menu = doc.querySelector('.st-key-specialist_selector_menu');
+                if (!menu || menu.dataset.closing === '1') return;
+                const toggleBtn = doc.querySelector('.st-key-specialist_selector_toolbar button');
+                if (!toggleBtn) return;
+                const activeEl = doc.activeElement;
+                const shouldRestoreFocus = Boolean(
+                    activeEl
+                    && !activeEl.closest?.(SPECIALIST_INSIDE_SELECTOR)
+                    && activeEl.matches?.('input, textarea, [contenteditable="true"]')
+                );
+                menu.dataset.closing = '1';
+                menu.style.display = 'none';
+                toggleBtn.click();
+                if (shouldRestoreFocus) {
+                    parentWin.requestAnimationFrame(() => activeEl.focus?.({ preventScroll: true }));
+                }
+            }
+            if (parentWin.__bavatiniSpecialistPointerHandler) {
+                doc.removeEventListener('pointerdown', parentWin.__bavatiniSpecialistPointerHandler, true);
+            }
+            if (parentWin.__bavatiniSpecialistFocusHandler) {
+                doc.removeEventListener('focusin', parentWin.__bavatiniSpecialistFocusHandler, true);
+            }
+            if (parentWin.__bavatiniSpecialistKeyHandler) {
+                doc.removeEventListener('keydown', parentWin.__bavatiniSpecialistKeyHandler, true);
+            }
+            parentWin.__bavatiniSpecialistPointerHandler = (event) => {
+                if (!doc.querySelector('.st-key-specialist_selector_menu')) return;
+                const target = event.target;
+                if (
+                    target?.closest?.(SPECIALIST_INSIDE_SELECTOR)
+                    || target?.closest?.(SPECIALIST_SELF_CLOSING_SELECTOR)
+                ) return;
+                closeSpecialistMenu();
+            };
+            parentWin.__bavatiniSpecialistFocusHandler = (event) => {
+                if (!doc.querySelector('.st-key-specialist_selector_menu')) return;
+                const target = event.target;
+                if (
+                    target?.closest?.(SPECIALIST_INSIDE_SELECTOR)
+                    || target?.closest?.(SPECIALIST_SELF_CLOSING_SELECTOR)
+                ) return;
+                closeSpecialistMenu();
+            };
+            parentWin.__bavatiniSpecialistKeyHandler = (event) => {
+                if (event.key !== 'Escape') return;
+                if (!doc.querySelector('.st-key-specialist_selector_menu')) return;
+                closeSpecialistMenu();
+            };
+            doc.addEventListener('pointerdown', parentWin.__bavatiniSpecialistPointerHandler, true);
+            doc.addEventListener('focusin', parentWin.__bavatiniSpecialistFocusHandler, true);
+            doc.addEventListener('keydown', parentWin.__bavatiniSpecialistKeyHandler, true);
             const TTS_BASE_SPEED = 0.9;
             const TTS_DEFAULT_SPEED = 0.9;
             const TTS_SPEED_STORAGE_KEY = 'bavatini-tts-speed-v2';

@@ -158,6 +158,19 @@ class FrontendBootTests(unittest.TestCase):
         ):
             self.assertIn(token, block)
 
+    def test_bridge_script_closes_specialist_menu_on_unfocus(self):
+        script = ui.build_browser_bridge_script()
+        for token in (
+            "function closeSpecialistMenu()",
+            "SPECIALIST_INSIDE_SELECTOR",
+            "SPECIALIST_SELF_CLOSING_SELECTOR",
+            "pointerdown",
+            "focusin",
+            "keydown",
+            "Escape",
+        ):
+            self.assertIn(token, script)
+
 
 if __name__ == "__main__":
     unittest.main()

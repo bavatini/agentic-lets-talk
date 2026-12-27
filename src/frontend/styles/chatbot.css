@@ -1654,7 +1654,8 @@ body:has(.st-key-knowledge_upload_drawer) [data-testid="stBottom"] {
 /* Main layout */
 .stMain {
     position: relative;
-    height: 100dvh;
+    margin-top: var(--header-height);
+    height: calc(100dvh - var(--header-height));
     overflow-x: hidden;
     overflow-y: auto;
     overscroll-behavior-y: contain;
@@ -1666,8 +1667,8 @@ body:has(.st-key-knowledge_upload_drawer) [data-testid="stBottom"] {
     width: 100%;
     max-width: 820px;
     box-sizing: border-box;
-    margin: 2.5em auto;
-    padding: 0 28px 120px;
+    margin: 0 auto 2.5em;
+    padding: 12px 28px 120px;
 }
 
 /* Sidebar */
@@ -3849,7 +3850,7 @@ body[data-theme="dark"] [data-testid="stSidebar"] .st-key-new_chat button:hover 
         width: 100%;
         max-width: 100%;
         margin: 0 !important;
-        padding-top: calc(var(--header-height) + 8px) !important;
+        padding-top: 8px !important;
         padding-right: max(16px, env(safe-area-inset-right)) !important;
         padding-bottom: 140px;
         padding-left: max(16px, env(safe-area-inset-left)) !important;
@@ -4093,8 +4094,8 @@ body[data-theme="dark"] [data-testid="stSidebar"] .st-key-new_chat button:hover 
 @media (max-width: 768px) and (max-height: 700px) {
     [data-testid="stMainBlockContainer"],
     .block-container {
-        margin-top: 16px !important;
-        padding-top: 20px;
+        margin-top: 0 !important;
+        padding-top: 8px !important;
     }
 
     .main-header {

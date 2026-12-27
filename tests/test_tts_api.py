@@ -83,6 +83,73 @@ class TTSAPITests(unittest.TestCase):
         self.assertEqual(response.status_code, 200)
         provider.stream.assert_called_once_with("Hello", "en-US-AriaNeural", 0.9)
 
+    def test_auto_selects_vietnamese_voice_and_keeps_english_default(self):
+        async def audio(*args):
+            yield b"audio"
+
+        for text in (
+            "Xin chào! Mình là trợ lý thông minh luôn sẵn sàng hỗ trợ.",
+            "Xin chào!",
+            "Doanh thu tăng 15%.",
+            "Không có gì! Tôi có thể giúp gì thêm cho bạn?",
+        ):
+            provider = Mock()
+            provider.media_type.return_value = "audio/mpeg"
+            provider.stream.side_effect = audio
+            with self.subTest(text=text), patch(
+                "src.api.conn.get_tts_provider", return_value=provider
+            ):
+                response = self.client.post("/tts", json={"text": text})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers.get("x-tts-voice"), "vi-VN-HoaiMyNeural")
+            provider.stream.assert_called_once_with(text, "vi-VN-HoaiMyNeural", 0.9)
+
+        for english_text in (
+            "Here is a résumé from the café.",
+            "The uploaded document titled Báo cáo lists quarterly numbers for every single regional office.",
+        ):
+            provider = Mock()
+            provider.media_type.return_value = "audio/mpeg"
+            provider.stream.side_effect = audio
+            with self.subTest(text=english_text), patch(
+                "src.api.conn.get_tts_provider", return_value=provider
+            ):
+                response = self.client.post("/tts", json={"text": english_text})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.headers.get("x-tts-voice"), "en-US-AriaNeural")
+            provider.stream.assert_called_once_with(
+                english_text, "en-US-AriaNeural", 0.9
+            )
+
+    def test_explicit_voice_and_env_override_for_vietnamese_tts(self):
+        async def audio(*args):
+            yield b"audio"
+
+        provider = Mock()
+        provider.media_type.return_value = "audio/mpeg"
+        provider.stream.side_effect = audio
+        with patch("src.api.conn.get_tts_provider", return_value=provider):
+            response = self.client.post(
+                "/tts",
+                json={"text": "Xin chào bạn!", "voice": "en-US-GuyNeural"},
+            )
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.headers.get("x-tts-voice"), "en-US-GuyNeural")
+        provider.stream.assert_called_once_with("Xin chào bạn!", "en-US-GuyNeural", 0.9)
+
+        provider2 = Mock()
+        provider2.media_type.return_value = "audio/mpeg"
+        provider2.stream.side_effect = audio
+        with patch.dict(os.environ, {"TTS_VI_VOICE": "vi-VN-NamMinhNeural"}), patch(
+            "src.api.conn.get_tts_provider", return_value=provider2
+        ):
+            response2 = self.client.post("/tts", json={"text": "Tạm biệt bạn nhé!"})
+        self.assertEqual(response2.status_code, 200)
+        self.assertEqual(response2.headers.get("x-tts-voice"), "vi-VN-NamMinhNeural")
+        provider2.stream.assert_called_once_with(
+            "Tạm biệt bạn nhé!", "vi-VN-NamMinhNeural", 0.9
+        )
+
     def test_reports_provider_failure_before_streaming(self):
         async def failed_audio(*args):
             raise NoAudioReceived("provider failure")

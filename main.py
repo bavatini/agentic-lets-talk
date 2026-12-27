@@ -41,6 +41,13 @@ except ModuleNotFoundError as exc:
     sys.exit(1)
 
 from src.agent.issue_logging import get_issue_logger
+from src.agent.settings import (
+    get_api_port,
+    get_api_url,
+    get_frontend_host,
+    get_frontend_url,
+    get_streamlit_port,
+)
 
 issue_logger = get_issue_logger()
 
@@ -62,10 +69,16 @@ if not llm_base_url or not llm_model:
     sys.exit(1)
 
 # ── Configuration ─────────────────────────────────────────────────────────────
-API_PORT       = 8000
-STREAMLIT_PORT = 8501
-API_URL        = f"http://localhost:{API_PORT}"
-FRONTEND_URL   = f"http://localhost:{STREAMLIT_PORT}"
+try:
+    API_PORT       = get_api_port()
+    STREAMLIT_PORT = get_streamlit_port()
+except ValueError as exc:
+    issue_logger.error("Invalid port configuration: %s", exc)
+    print(f"\nERROR: {exc}")
+    sys.exit(1)
+FRONTEND_HOST  = get_frontend_host()
+API_URL        = get_api_url()
+FRONTEND_URL   = get_frontend_url()
 
 print("\n" +"=" * 55)
 print("  Let's Cook - Intelligent Proffessional Assistant.")
@@ -121,6 +134,7 @@ def start_streamlit() -> subprocess.Popen:
         sys.executable, "-m", "streamlit", "run",
         str(project_dir / "src" / "frontend" / "index.py"),
         "--server.port", str(STREAMLIT_PORT),
+        "--browser.serverAddress", FRONTEND_HOST,
         "--server.headless", "true",
         "--browser.gatherUsageStats", "false",
     ])
@@ -146,7 +160,7 @@ if _is_port_in_use(API_PORT):
     issue_logger.error("Port %s is already in use; refusing to attach to stale API server", API_PORT)
     print(
         f"\nERROR: Port {API_PORT} is already in use by another process (likely an old API server).\n"
-        "Stop it first in PowerShell, then re-run `python main.py`:\n"
+        "Stop it first in PowerShell, then re-run `python main.py`, or set API_PORT in .env:\n"
         f"  Get-NetTCPConnection -LocalPort {API_PORT} -State Listen | "
         "ForEach-Object { Stop-Process -Id $_.OwningProcess -Force }\n"
     )

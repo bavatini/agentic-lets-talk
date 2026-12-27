@@ -182,6 +182,7 @@ class TTSAPITests(unittest.TestCase):
 class ChatTTSHelperTests(unittest.TestCase):
     def test_split_answer_and_sources_extracts_sources_and_cleans_speech(self):
         from src.frontend.components.chat import split_answer_and_sources
+        from src.frontend.components.ui import API_URL
 
         source_links = {
             "DOCUMENT 01": {
@@ -204,7 +205,7 @@ class ChatTTSHelperTests(unittest.TestCase):
             [
                 {
                     "label": "DOCUMENT 01",
-                    "url": "http://localhost:8000/datasets/imports/imp-01/file",
+                    "url": f"{API_URL}/datasets/imports/imp-01/file",
                 },
                 {"label": "legacy_note", "url": ""},
             ],
@@ -289,7 +290,7 @@ class ChatTTSHelperTests(unittest.TestCase):
 
         html = build_answer_footer_html(
             [
-                {"label": "DOC <1>", "url": "http://localhost:8000/doc?a=1&b=2"},
+                {"label": "DOC <1>", "url": "http://bavatini-api:8001/doc?a=1&b=2"},
                 {"label": "plain", "url": ""},
             ],
             'Say "hello" & <goodbye>',
@@ -297,7 +298,7 @@ class ChatTTSHelperTests(unittest.TestCase):
         self.assertNotIn("\n", html)
         self.assertIn("answer-footer-row", html)
         self.assertIn("DOC &lt;1&gt;", html)
-        self.assertIn("http://localhost:8000/doc?a=1&amp;b=2", html)
+        self.assertIn("http://bavatini-api:8001/doc?a=1&amp;b=2", html)
         self.assertIn("<span>plain</span>", html)
         self.assertIn("tts-controls", html)
         self.assertIn("tts-play-btn", html)

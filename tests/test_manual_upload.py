@@ -1986,6 +1986,7 @@ class OpenUploadedFileTests(unittest.TestCase):
 
     def test_format_answer_hyperlinks_uploaded_sources_only(self):
         from src.frontend.components.chat import format_answer
+        from src.frontend.components.ui import API_URL
 
         source_links = {
             "Great-horned Owls": {
@@ -2002,7 +2003,7 @@ class OpenUploadedFileTests(unittest.TestCase):
             bracketed,
             "They hoot at dusk.\n\n"
             "*Source: [Great-horned Owls]"
-            "(http://localhost:8000/datasets/imports/imp-owl/file)*",
+            f"({API_URL}/datasets/imports/imp-owl/file)*",
         )
         renamed_file = format_answer(
             "Answer.\n\nSource: [page_01 | GREAT-HORNED OWLS], [page_01 | Summary]",
@@ -2018,7 +2019,7 @@ class OpenUploadedFileTests(unittest.TestCase):
             renamed_file,
             "Answer.\n\n"
             "*Source: [Great-horned Owls]"
-            "(http://localhost:8000/datasets/imports/imp-owl/file)*",
+            f"({API_URL}/datasets/imports/imp-owl/file)*",
         )
         mixed = format_answer(
             "Answer.\n\nSource: Great-horned Owls, product_overview",
@@ -2028,7 +2029,7 @@ class OpenUploadedFileTests(unittest.TestCase):
             mixed,
             "Answer.\n\n"
             "*Source: [Great-horned Owls]"
-            "(http://localhost:8000/datasets/imports/imp-owl/file), product_overview*",
+            f"({API_URL}/datasets/imports/imp-owl/file), product_overview*",
         )
         unlinked = format_answer(
             "They hoot at dusk.\n\nSource: [Great-horned Owls | GREAT-HORNED OWLS]"
@@ -2051,7 +2052,7 @@ class OpenUploadedFileTests(unittest.TestCase):
             legacy_no_record_key,
             "They hoot at dusk.\n\n"
             "*Source: [Great-horned Owls]"
-            "(http://localhost:8000/datasets/imports/imp-owl/file)*",
+            f"({API_URL}/datasets/imports/imp-owl/file)*",
         )
 
     def test_format_answer_wraps_title_and_body_paragraphs_without_breaking_markdown(self):
@@ -2638,6 +2639,7 @@ class VietnameseOCRSupportTests(unittest.TestCase):
 
     def test_format_answer_matches_vietnamese_source_links(self):
         from src.frontend.components.chat import format_answer
+        from src.frontend.components.ui import API_URL
 
         source_links = {
             "Báo cáo tài chính 2026": {
@@ -2651,7 +2653,7 @@ class VietnameseOCRSupportTests(unittest.TestCase):
             source_links=source_links,
         )
         self.assertIn(
-            "[Báo cáo tài chính 2026](http://localhost:8000/datasets/imports/imp-vi/file)",
+            f"[Báo cáo tài chính 2026]({API_URL}/datasets/imports/imp-vi/file)",
             rendered,
         )
 

@@ -1,11 +1,72 @@
 """Shared RAG configuration and paths."""
 
+import os
 from pathlib import Path
 
 from dotenv import load_dotenv
 
 BASE_DIR = Path(__file__).resolve().parents[2]
 load_dotenv(BASE_DIR / ".env")
+
+DEFAULT_API_HOST = "bavatini-api"
+DEFAULT_FRONTEND_HOST = "bavatini-lets-talk"
+DEFAULT_API_PORT = 8001
+DEFAULT_STREAMLIT_PORT = 8501
+
+
+def _parse_port(env_name: str, default: int) -> int:
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return default
+    try:
+        port = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"{env_name} must be an integer between 1 and 65535, got {raw!r}"
+        ) from exc
+    if not (1 <= port <= 65535):
+        raise ValueError(
+            f"{env_name} must be an integer between 1 and 65535, got {raw!r}"
+        )
+    return port
+
+
+def get_api_host() -> str:
+    return os.environ.get("API_HOST", "").strip() or DEFAULT_API_HOST
+
+
+def get_frontend_host() -> str:
+    return os.environ.get("FRONTEND_HOST", "").strip() or DEFAULT_FRONTEND_HOST
+
+
+def get_api_port() -> int:
+    return _parse_port("API_PORT", DEFAULT_API_PORT)
+
+
+def get_streamlit_port() -> int:
+    return _parse_port("STREAMLIT_PORT", DEFAULT_STREAMLIT_PORT)
+
+
+def get_api_url() -> str:
+    explicit = os.environ.get("API_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    return f"http://{get_api_host()}:{get_api_port()}"
+
+
+def get_frontend_url() -> str:
+    explicit = os.environ.get("FRONTEND_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    return f"http://{get_frontend_host()}:{get_streamlit_port()}"
+
+
+API_HOST = get_api_host()
+FRONTEND_HOST = get_frontend_host()
+API_PORT = get_api_port()
+STREAMLIT_PORT = get_streamlit_port()
+API_URL = get_api_url()
+FRONTEND_URL = get_frontend_url()
 
 DATA_DIR = BASE_DIR / "data"
 DATASET_DIR = DATA_DIR / "dataset"

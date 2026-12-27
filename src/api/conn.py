@@ -60,7 +60,7 @@ _GENERIC_UPLOAD_TYPES = {
 }
 
 app = FastAPI(
-    title       = "Let's Talk AI Assistant",
+    title       = "Bavatini Intelligent Professional Assistant",
     description = "Support connection APIs for Let's Talk documentation.",
     version     = "1.0.0",
 )

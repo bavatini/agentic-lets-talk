@@ -97,6 +97,22 @@ class FrontendBootTests(unittest.TestCase):
             '[data-testid="stExpandSidebarButton"]',
         ):
             self.assertIn(token, css)
+        self.assertIn(
+            '[data-testid="stLayoutWrapper"]:has(> .st-key-specialist_selector_toolbar),\n'
+            '[data-testid="stLayoutWrapper"]:has(> .st-key-specialist_selector_menu),\n'
+            '[data-testid="stElementContainer"]:has(> .st-key-specialist_selector_toolbar),\n'
+            '[data-testid="stElementContainer"]:has(> .st-key-specialist_selector_menu) {\n'
+            "    display: contents !important;\n"
+            "}",
+            css,
+        )
+        wrapper_block_start = css.index(
+            '[data-testid="stLayoutWrapper"]:has(> .st-key-specialist_selector_toolbar),'
+        )
+        wrapper_block_end = css.index("}", wrapper_block_start)
+        wrapper_block = css[wrapper_block_start:wrapper_block_end]
+        self.assertNotIn("width: 0", wrapper_block)
+        self.assertNotIn("position: fixed", wrapper_block)
 
     def test_asgi_boot_skips_markdown_style_and_components_html(self):
         fake_session_state = type("State", (), {"current_chat_id": "chat-123"})()

@@ -220,6 +220,22 @@ class SpecialistSelectorTests(unittest.TestCase):
         reopened_btns = [b for b in app.button if b.key.startswith("history_")]
         self.assertTrue(reopened_btns[0].disabled)
 
+    def test_render_app_renders_specialist_selector_after_chat(self):
+        from src.frontend import app as frontend_app
+
+        call_order: list[str] = []
+        with patch.object(frontend_app, "configure_page", side_effect=lambda: call_order.append("configure_page")), \
+             patch.object(frontend_app, "initialize_state", side_effect=lambda: call_order.append("initialize_state")), \
+             patch.object(frontend_app, "render_sidebar", side_effect=lambda: call_order.append("render_sidebar")), \
+             patch.object(frontend_app, "render_upload_surfaces", side_effect=lambda: call_order.append("render_upload_surfaces")), \
+             patch.object(frontend_app, "render_chat", side_effect=lambda: call_order.append("render_chat")), \
+             patch.object(frontend_app, "render_browser_bridge", side_effect=lambda: call_order.append("render_browser_bridge")), \
+             patch.object(frontend_app, "render_specialist_selector", side_effect=lambda: call_order.append("render_specialist_selector")):
+            frontend_app.render_app()
+
+        self.assertLess(call_order.index("render_chat"), call_order.index("render_specialist_selector"))
+        self.assertLess(call_order.index("render_browser_bridge"), call_order.index("render_specialist_selector"))
+
 
 if __name__ == "__main__":
     unittest.main()

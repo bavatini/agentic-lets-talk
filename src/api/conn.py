@@ -131,7 +131,7 @@ class UpdateImportExtractedRequest(BaseModel):
 
 class TTSRequest(BaseModel):
     text: str = Field(min_length=1, max_length=5000)
-    voice: str = Field(default="en-US-AriaNeural", min_length=1, max_length=100)
+    voice: Optional[str] = Field(default=None, min_length=1, max_length=100)
     speed: float = Field(default=0.9, ge=0.5, le=2.0)
 
 
@@ -146,22 +146,23 @@ async def text_to_speech(req: TTSRequest):
     if not text:
         raise HTTPException(status_code=422, detail="Text contains no speakable content.")
 
+    voice = tts_service.resolve_tts_voice(text, req.voice)
     provider = get_tts_provider()
-    cache_path = tts_service.cache_path_for(provider, text, req.voice, req.speed)
+    cache_path = tts_service.cache_path_for(provider, text, voice, req.speed)
     try:
         if cache_path.is_file() and cache_path.stat().st_size > 0:
             tts_service.touch_cache_entry(cache_path)
             return FileResponse(
                 cache_path,
                 media_type=provider.media_type(),
-                headers={"X-TTS-Cache": "HIT"},
+                headers={"X-TTS-Cache": "HIT", "X-TTS-Voice": voice},
             )
     except OSError:
         pass
 
     audio = None
     try:
-        audio = provider.stream(text, req.voice, req.speed)
+        audio = provider.stream(text, voice, req.speed)
         first_chunk = await anext(audio)
     except StopAsyncIteration as exc:
         raise HTTPException(status_code=502, detail="The TTS service returned no audio.") from exc
@@ -207,7 +208,7 @@ async def text_to_speech(req: TTSRequest):
     return StreamingResponse(
         stream_audio(),
         media_type=provider.media_type(),
-        headers={"X-TTS-Cache": "MISS"},
+        headers={"X-TTS-Cache": "MISS", "X-TTS-Voice": voice},
     )
 
 

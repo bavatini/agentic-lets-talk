@@ -2,6 +2,7 @@ import hashlib
 import os
 import re
 import time
+import unicodedata
 import uuid
 from abc import ABC, abstractmethod
 from pathlib import Path
@@ -16,6 +17,53 @@ DEFAULT_CACHE_MAX_FILES = 200
 _STALE_TMP_SECONDS = 300
 _MEDIA_EXTENSIONS = {"audio/mpeg": ".mp3", "audio/wav": ".wav"}
 _CACHE_EXTENSIONS = {".mp3", ".wav", ".bin"}
+DEFAULT_ENGLISH_VOICE = "en-US-AriaNeural"
+DEFAULT_VIETNAMESE_VOICE = "vi-VN-HoaiMyNeural"
+_VIETNAMESE_UNIQUE_CHARS = frozenset(
+    "đĐăĂơƠưƯ"
+    "ạẠảẢấẤầẦẩẨẫẪậẬắẮằẰẳẲẵẴặẶ"
+    "ẹẸẻẺẽẼếẾềỀểỂễỄệỆ"
+    "ỉỈĩĨịỊ"
+    "ọỌỏỎốỐồỒổỔỗỖộỘớỚờỜởỞỡỠợỢ"
+    "ụỤủỦũŨứỨừỪửỬữỮựỰ"
+    "ỳỲỷỶỹỸỵỴ"
+)
+_VIETNAMESE_DIACRITIC_CHARS = _VIETNAMESE_UNIQUE_CHARS | frozenset(
+    "àáâãèéêìíòóôõùúýÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝ"
+)
+_VIETNAMESE_SHORT_CUES = frozenset(
+    {"xin", "chào", "tôi", "bạn", "không", "có", "cảm", "cám", "vâng", "dạ"}
+)
+
+
+def is_vietnamese_text(text: str) -> bool:
+    """Return True when the speakable text is predominantly Vietnamese."""
+    normalized = unicodedata.normalize("NFC", text or "")
+    words = re.findall(r"[^\W\d_]+", normalized, flags=re.UNICODE)
+    if not words:
+        return False
+    unique_hits = sum(1 for char in normalized if char in _VIETNAMESE_UNIQUE_CHARS)
+    diacritic_words = sum(
+        1 for word in words if any(char in _VIETNAMESE_DIACRITIC_CHARS for char in word)
+    )
+    if unique_hits > 0:
+        return len(words) <= 4 or (
+            diacritic_words >= 2 and (diacritic_words / len(words)) >= 0.20
+        )
+    if diacritic_words > 0 and any(
+        word.casefold() in _VIETNAMESE_SHORT_CUES for word in words
+    ):
+        return len(words) <= 4 or (diacritic_words / len(words)) >= 0.25
+    return False
+
+
+def resolve_tts_voice(text: str, requested_voice: str | None = None) -> str:
+    """Pick an explicit voice when provided, otherwise auto-select Vietnamese or English."""
+    if isinstance(requested_voice, str) and requested_voice.strip():
+        return requested_voice.strip()
+    if is_vietnamese_text(text):
+        return os.getenv("TTS_VI_VOICE", "").strip() or DEFAULT_VIETNAMESE_VOICE
+    return os.getenv("TTS_DEFAULT_VOICE", "").strip() or DEFAULT_ENGLISH_VOICE
 
 
 def _env_int(name: str, default: int, minimum: int = 0) -> int:
@@ -68,7 +116,7 @@ class EdgeTTSProvider(TTSProvider):
     async def stream(self, text: str, voice: str, speed: float) -> AsyncGenerator[bytes, None]:
         communicate = edge_tts.Communicate(
             text=text,
-            voice=voice or "en-US-AriaNeural",  # e.g., en-US-GuyNeural, vi-VN-HoaiMyNeural
+            voice=resolve_tts_voice(text, voice),
             rate=self._speed_to_rate(speed),
         )
         async for chunk in communicate.stream():

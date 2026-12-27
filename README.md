@@ -431,6 +431,8 @@ The application accepts any OpenAI-compatible API through these variables:
 | `API_PORT` | Optional FastAPI backend port (default `8001`) |
 | `STREAMLIT_PORT` | Optional Streamlit UI port (default `8501`) |
 | `TTS_BACKEND` | Optional TTS backend (`edge` by default; `local` is a placeholder returning HTTP `503`) |
+| `TTS_DEFAULT_VOICE` | Optional default non-Vietnamese TTS voice (default `en-US-AriaNeural`) |
+| `TTS_VI_VOICE` | Optional Vietnamese TTS voice auto-selected for Vietnamese text (default `vi-VN-HoaiMyNeural`) |
 | `TTS_CACHE_MAX_MB` | Optional max size in MB for `data/tts_cache/` (default `50`) |
 | `TTS_CACHE_MAX_FILES` | Optional max cached audio files in `data/tts_cache/` (default `200`) |
 

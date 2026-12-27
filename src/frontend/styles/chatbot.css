@@ -605,13 +605,13 @@ body:has([data-testid="stSidebar"][aria-expanded="false"]) [data-testid="stStatu
     left: auto !important;
     z-index: 2150 !important;
     box-sizing: border-box;
-    width: 268px !important;
+    width: 228px !important;
     max-width: calc(100vw - 24px) !important;
-    max-height: min(360px, calc(100dvh - 84px));
-    padding: 8px;
+    max-height: min(306px, calc(100dvh - 84px));
+    padding: 6px 8px;
     display: flex;
     flex-direction: column;
-    gap: 4px;
+    gap: 3px;
     overflow-x: hidden;
     overflow-y: auto;
     border: 1px solid var(--line);
@@ -623,13 +623,13 @@ body:has([data-testid="stSidebar"][aria-expanded="false"]) [data-testid="stStatu
 }
 
 .st-key-specialist_selector_menu [data-testid="stVerticalBlock"] {
-    gap: 4px !important;
+    gap: 3px !important;
 }
 
 .specialist-menu-header {
-    padding: 4px 8px 6px;
+    padding: 3px 8px 5px;
     border-bottom: 1px solid var(--line);
-    margin-bottom: 2px;
+    margin-bottom: 1px;
 }
 
 .specialist-menu-title {
@@ -648,8 +648,8 @@ body:has([data-testid="stSidebar"][aria-expanded="false"]) [data-testid="stStatu
     position: relative;
     width: 100%;
     max-width: 100%;
-    min-height: 36px;
-    padding: 6px 28px 6px 10px;
+    min-height: 31px;
+    padding: 4px 34px 4px 10px;
     justify-content: flex-start;
     overflow: hidden;
     border: 1px solid transparent;
@@ -669,8 +669,8 @@ body:has([data-testid="stSidebar"][aria-expanded="false"]) [data-testid="stStatu
 }
 
 .st-key-specialist_selector_menu button[data-testid="stBaseButton-primary"] {
-    border-color: rgba(23, 159, 216, 0.42);
-    background: rgba(23, 159, 216, 0.16);
+    border-color: transparent;
+    background: transparent;
     color: #0E74A3;
     font-weight: 600;
 }
@@ -678,12 +678,21 @@ body:has([data-testid="stSidebar"][aria-expanded="false"]) [data-testid="stStatu
 .st-key-specialist_selector_menu button[data-testid="stBaseButton-primary"]::after {
     content: "✓";
     position: absolute;
-    right: 10px;
+    right: 8px;
     top: 50%;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: 20px;
+    border: 1px solid rgba(23, 159, 216, 0.42);
+    border-radius: 50%;
+    background: rgba(23, 159, 216, 0.14);
     transform: translateY(-50%);
-    font-size: 12px;
+    font-size: 11px;
     font-weight: 700;
-    color: currentColor;
+    line-height: 1;
+    color: #0E74A3;
 }
 
 .st-key-specialist_selector_menu button > div,
@@ -3190,8 +3199,14 @@ body[data-theme="dark"] .st-key-specialist_selector_menu button:hover {
 }
 
 body[data-theme="dark"] .st-key-specialist_selector_menu button[data-testid="stBaseButton-primary"] {
-    border-color: rgba(103, 212, 255, 0.58);
-    background: rgba(23, 159, 216, 0.3);
+    border-color: transparent;
+    background: transparent;
+    color: #67D4FF;
+}
+
+body[data-theme="dark"] .st-key-specialist_selector_menu button[data-testid="stBaseButton-primary"]::after {
+    border-color: rgba(103, 212, 255, 0.52);
+    background: rgba(23, 159, 216, 0.24);
     color: #67D4FF;
 }
 

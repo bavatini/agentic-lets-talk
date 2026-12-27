@@ -60,25 +60,24 @@ def render_sidebar() -> None:
                     .astimezone()
                     .strftime("%b %d, %Y · %H:%M:%S")
                 )
+                is_active = chat["id"] == st.session_state.current_chat_id
                 if st.button(
                     f"{title}  \n*{updated}*",
                     key=f'history_{chat["id"]}',
-                    type=(
-                        "primary"
-                        if chat["id"] == st.session_state.current_chat_id
-                        else "secondary"
-                    ),
+                    type="primary" if is_active else "secondary",
+                    disabled=is_active,
                     use_container_width=True,
                 ):
-                    if st.session_state.active_request:
-                        stop_request()
-                    st.session_state.current_chat_id = chat["id"]
-                    st.session_state.pending_question = None
-                    st.session_state.pending_category = None
-                    st.session_state.chat_error = None
-                    st.session_state.knowledge_upload_open = False
-                    st.session_state.specialist_menu_open = False
-                    st.rerun()
+                    if not is_active:
+                        if st.session_state.active_request:
+                            stop_request()
+                        st.session_state.current_chat_id = chat["id"]
+                        st.session_state.pending_question = None
+                        st.session_state.pending_category = None
+                        st.session_state.chat_error = None
+                        st.session_state.knowledge_upload_open = False
+                        st.session_state.specialist_menu_open = False
+                        st.rerun()
         with st.container(key="sidebar_footer"):
             if st.button(
                 "New conversation",

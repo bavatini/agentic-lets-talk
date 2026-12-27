@@ -166,7 +166,9 @@ class SpecialistSelectorTests(unittest.TestCase):
             post.call_args.kwargs["json"],
             {"question": "General question", "category": None},
         )
-        self.assertEqual(len([b for b in app.button if b.key.startswith("history_")]), 1)
+        history_btns = [b for b in app.button if b.key.startswith("history_")]
+        self.assertEqual(len(history_btns), 1)
+        self.assertTrue(history_btns[0].disabled)
 
         app.button(key="toggle_specialist_menu").click().run()
         self.assertTrue(app.session_state.specialist_menu_open)
@@ -201,15 +203,38 @@ class SpecialistSelectorTests(unittest.TestCase):
                 "specialist": "Finance Assistant",
             },
         )
-        self.assertEqual(len([b for b in app.button if b.key.startswith("history_")]), 1)
+        finance_btns = [b for b in app.button if b.key.startswith("history_")]
+        self.assertEqual(len(finance_btns), 1)
+        self.assertTrue(finance_btns[0].disabled)
 
         app.button(key="toggle_specialist_menu").click().run()
         app.button(key="specialist_opt_general").click().run()
         self.assertEqual(app.session_state.selected_specialist_id, "general")
-        self.assertEqual(len([b for b in app.button if b.key.startswith("history_")]), 1)
-        general_labels = [b.label for b in app.button if b.key.startswith("history_")]
+        general_btns = [b for b in app.button if b.key.startswith("history_")]
+        self.assertEqual(len(general_btns), 1)
+        self.assertFalse(general_btns[0].disabled)
+        general_labels = [b.label for b in general_btns]
         self.assertTrue(any("General question" in lbl for lbl in general_labels))
         self.assertFalse(any("What is revenue?" in lbl for lbl in general_labels))
+        general_btns[0].click().run()
+        reopened_btns = [b for b in app.button if b.key.startswith("history_")]
+        self.assertTrue(reopened_btns[0].disabled)
+
+    def test_render_app_renders_specialist_selector_after_chat(self):
+        from src.frontend import app as frontend_app
+
+        call_order: list[str] = []
+        with patch.object(frontend_app, "configure_page", side_effect=lambda: call_order.append("configure_page")), \
+             patch.object(frontend_app, "initialize_state", side_effect=lambda: call_order.append("initialize_state")), \
+             patch.object(frontend_app, "render_sidebar", side_effect=lambda: call_order.append("render_sidebar")), \
+             patch.object(frontend_app, "render_upload_surfaces", side_effect=lambda: call_order.append("render_upload_surfaces")), \
+             patch.object(frontend_app, "render_chat", side_effect=lambda: call_order.append("render_chat")), \
+             patch.object(frontend_app, "render_browser_bridge", side_effect=lambda: call_order.append("render_browser_bridge")), \
+             patch.object(frontend_app, "render_specialist_selector", side_effect=lambda: call_order.append("render_specialist_selector")):
+            frontend_app.render_app()
+
+        self.assertLess(call_order.index("render_chat"), call_order.index("render_specialist_selector"))
+        self.assertLess(call_order.index("render_browser_bridge"), call_order.index("render_specialist_selector"))
 
 
 if __name__ == "__main__":

@@ -20,9 +20,9 @@ def render_app() -> None:
     initialize_state()
     render_sidebar()
     render_upload_surfaces()
-    render_specialist_selector()
     render_chat()
     render_browser_bridge()
+    render_specialist_selector()
 
 
 if __name__ == "__main__":

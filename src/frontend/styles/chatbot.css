@@ -228,7 +228,7 @@ html[data-bavatini-ready="true"] .st-key-theme_toggle_toolbar,
 html[data-bavatini-ready="true"] .st-key-open_upload_popup,
 html[data-bavatini-ready="true"] .st-key-specialist_selector_toolbar,
 html[data-bavatini-ready="true"] .st-key-specialist_selector_menu {
-    pointer-events: auto;
+    pointer-events: auto !important;
 }
 
 @keyframes bavatini-logo-pulse {
@@ -596,6 +596,13 @@ body:has([data-testid="stSidebar"][aria-expanded="false"]) [data-testid="stStatu
 .st-key-specialist_selector_toolbar button:focus-visible {
     outline: 2px solid var(--brand-cyan);
     outline-offset: 2px;
+}
+
+[data-testid="stLayoutWrapper"]:has(> .st-key-specialist_selector_toolbar),
+[data-testid="stLayoutWrapper"]:has(> .st-key-specialist_selector_menu),
+[data-testid="stElementContainer"]:has(> .st-key-specialist_selector_toolbar),
+[data-testid="stElementContainer"]:has(> .st-key-specialist_selector_menu) {
+    display: contents !important;
 }
 
 .st-key-specialist_selector_menu {
@@ -1847,18 +1854,24 @@ body[data-theme="dark"] .brand-logo-dark {
     text-align: left;
 }
 
-[data-testid="stSidebar"] [class*="st-key-history_"] button:hover {
+[data-testid="stSidebar"] [class*="st-key-history_"] button:not(:disabled):hover {
     border-color: var(--line);
     background: var(--brand-purple-soft);
     color: var(--sidebar-text);
     box-shadow: none;
 }
 
-[data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"] {
+[data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"],
+[data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"]:disabled,
+[data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"]:hover {
     position: relative;
-    border-color: transparent;
-    background: transparent;
-    color: var(--brand-deep);
+    border-color: transparent !important;
+    background: transparent !important;
+    color: var(--brand-deep) !important;
+    opacity: 1 !important;
+    cursor: default !important;
+    pointer-events: none;
+    box-shadow: none !important;
 }
 
 [data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"]::before {

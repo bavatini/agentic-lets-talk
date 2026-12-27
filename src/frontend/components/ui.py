@@ -489,6 +489,8 @@ def build_boot_css() -> str:
         'html:not([data-bavatini-ready="true"]) [data-testid="stStatusWidget"], '
         'html:not([data-bavatini-ready="true"]) .st-key-theme_toggle_toolbar, '
         'html:not([data-bavatini-ready="true"]) .st-key-open_upload_popup, '
+        'html:not([data-bavatini-ready="true"]) .st-key-specialist_selector_toolbar, '
+        'html:not([data-bavatini-ready="true"]) .st-key-specialist_selector_menu, '
         'html:not([data-bavatini-ready="true"]) [data-testid="stBottom"], '
         'html:not([data-bavatini-ready="true"]) [data-testid="stSidebar"], '
         'html:not([data-bavatini-ready="true"]) [data-testid="stSidebarCollapsedControl"], '
@@ -588,6 +590,19 @@ def build_browser_bridge_script(api_url: str = API_URL) -> str:
             }
             if (button.getAttribute('title') !== 'Upload documents') {
                 button.setAttribute('title', 'Upload documents');
+            }
+        });
+        const bridgeState = doc.querySelector('.bavatini-bridge-state');
+        const activeSpecialist = (
+            bridgeState?.dataset.activeSpecialist || 'General Assistant'
+        ).trim() || 'General Assistant';
+        const specialistLabel = `Specialist: ${activeSpecialist}`;
+        doc.querySelectorAll('.st-key-specialist_selector_toolbar button').forEach(button => {
+            if (button.getAttribute('aria-label') !== specialistLabel) {
+                button.setAttribute('aria-label', specialistLabel);
+            }
+            if (button.getAttribute('title') !== specialistLabel) {
+                button.setAttribute('title', specialistLabel);
             }
         });
     }
@@ -1338,6 +1353,11 @@ def configure_page() -> None:
 
 def render_browser_bridge() -> None:
     active_chat_id = st.session_state.current_chat_id or ""
+    active_specialist = (
+        st.session_state.get("selected_specialist_label")
+        if hasattr(st.session_state, "get")
+        else getattr(st.session_state, "selected_specialist_label", None)
+    ) or "General Assistant"
     if active_chat_id:
         st.query_params["chat_id"] = active_chat_id
     else:
@@ -1346,6 +1366,7 @@ def render_browser_bridge() -> None:
         st.markdown(
             f'<span class="bavatini-bridge-state" '
             f'data-active-chat-id="{escape(active_chat_id, quote=True)}" '
+            f'data-active-specialist="{escape(active_specialist, quote=True)}" '
             f'aria-hidden="true"></span>',
             unsafe_allow_html=True,
         )
@@ -1357,6 +1378,7 @@ def render_browser_bridge() -> None:
             const parentWin = window.parent;
             const doc = parentWin.document;
             const activeChatId = __ACTIVE_CHAT_ID__;
+            const activeSpecialist = __ACTIVE_SPECIALIST__;
             const ttsApiUrl = __API_URL__;
             if (activeChatId) {
                 parentWin.localStorage.setItem('bavatini-active-chat', activeChatId);
@@ -1426,6 +1448,15 @@ def render_browser_bridge() -> None:
                     }
                     if (button.getAttribute('title') !== 'Upload documents') {
                         button.setAttribute('title', 'Upload documents');
+                    }
+                });
+                const specialistLabel = `Specialist: ${activeSpecialist || 'General Assistant'}`;
+                doc.querySelectorAll('.st-key-specialist_selector_toolbar button').forEach(button => {
+                    if (button.getAttribute('aria-label') !== specialistLabel) {
+                        button.setAttribute('aria-label', specialistLabel);
+                    }
+                    if (button.getAttribute('title') !== specialistLabel) {
+                        button.setAttribute('title', specialistLabel);
                     }
                 });
             }
@@ -1984,6 +2015,8 @@ def render_browser_bridge() -> None:
         </script>
         """.replace(
             "__ACTIVE_CHAT_ID__", json.dumps(st.session_state.current_chat_id)
+        ).replace(
+            "__ACTIVE_SPECIALIST__", json.dumps(active_specialist)
         ).replace(
             "__API_URL__", json.dumps(API_URL)
         ),

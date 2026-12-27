@@ -98,6 +98,7 @@ class QueryRequest(BaseModel):
 
     question: str = Field(..., min_length=1, max_length=500, description="User question")
     category: Optional[str] = None
+    specialist: Optional[str] = Field(default=None, max_length=120)
 
 class QueryResponse(BaseModel):
     answer:     str
@@ -216,7 +217,9 @@ def query(req: QueryRequest):
     t0     = time.time()
 
     try:
-        result = engine.query(req.question, category=req.category)
+        result = engine.query(
+            req.question, category=req.category, specialist=req.specialist
+        )
     except APIConnectionError as e:
         issue_logger.error("LLM API connection failed: %s", type(e).__name__)
         raise HTTPException(

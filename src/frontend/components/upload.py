@@ -1128,9 +1128,12 @@ def render_upload_surfaces() -> None:
             "+",
             key="open_upload_panel_action",
         ):
-            st.session_state.knowledge_upload_open = not st.session_state.get(
+            next_open = not st.session_state.get(
                 "knowledge_upload_open", False
             )
+            st.session_state.knowledge_upload_open = next_open
+            if next_open:
+                st.session_state.specialist_menu_open = False
             st.rerun()
     if st.session_state.get("knowledge_upload_open", False):
         render_upload_popup()

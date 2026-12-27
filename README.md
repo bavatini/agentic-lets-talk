@@ -401,6 +401,7 @@ The chatbot opens in your browser at <http://bavatini-lets-talk:8501>
 - Reuse any previous question with the quick copy-to-input button on user message bubbles
 - Switch between light and dark themes using the toolbar toggle (persisted in browser storage/cookies)
 - Open the **Upload Document** drawer from the composer to stage, edit, preview, approve, or reject uploaded documents (with a live extraction percentage indicator for single and multi-file extraction)
+- Click the top-right **account icon** to select a specialist agent (**General Assistant** and **Finance Assistant** are enabled at the top with individual chat history lists; **Project Assistant**, **Product Assistant**, and **Marketing Assistant** are currently disabled)
 - Chat history is saved locally in plaintext in `data/chat_history.sqlite3`, shared by all users of this app instance, and excluded from Git. Use the **My conversations** sidebar to search or reopen a chat; **New conversation** starts a separate conversation.
 
 Try these:

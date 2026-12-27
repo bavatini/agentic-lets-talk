@@ -9,6 +9,7 @@ from pathlib import Path
 
 
 DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "chat_history.sqlite3"
+DEFAULT_SPECIALIST_ID = "general"
 
 
 def _connect():
@@ -24,9 +25,18 @@ def initialize():
                 id TEXT PRIMARY KEY,
                 title TEXT NOT NULL,
                 created_at TEXT NOT NULL,
-                updated_at TEXT NOT NULL
+                updated_at TEXT NOT NULL,
+                specialist_id TEXT NOT NULL DEFAULT 'general'
             )"""
         )
+        columns = {
+            row[1]
+            for row in connection.execute("PRAGMA table_info(chats)").fetchall()
+        }
+        if "specialist_id" not in columns:
+            connection.execute(
+                "ALTER TABLE chats ADD COLUMN specialist_id TEXT NOT NULL DEFAULT 'general'"
+            )
         connection.execute(
             """CREATE TABLE IF NOT EXISTS messages (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -38,15 +48,20 @@ def initialize():
         )
 
 
-def create_chat(messages):
+def create_chat(messages, specialist_id: str = DEFAULT_SPECIALIST_ID):
     first_question = next(message["content"] for message in messages if message["role"] == "user")
     title = " ".join(first_question.split())[:70]
     chat_id = str(uuid.uuid4())
+    clean_specialist = (
+        specialist_id.strip()
+        if isinstance(specialist_id, str) and specialist_id.strip()
+        else DEFAULT_SPECIALIST_ID
+    )
     now = datetime.now(timezone.utc).isoformat()
     with closing(_connect()) as connection, connection:
         connection.execute(
-            "INSERT INTO chats (id, title, created_at, updated_at) VALUES (?, ?, ?, ?)",
-            (chat_id, title, now, now),
+            "INSERT INTO chats (id, title, created_at, updated_at, specialist_id) VALUES (?, ?, ?, ?, ?)",
+            (chat_id, title, now, now, clean_specialist),
         )
         connection.executemany(
             "INSERT INTO messages (chat_id, role, content, metadata) VALUES (?, ?, ?, ?)",
@@ -72,14 +87,42 @@ def append_message(chat_id, message):
         )
 
 
-def list_chats():
+def list_chats(specialist_id: str | None = None):
     with closing(_connect()) as connection:
-        return [
-            {"id": chat_id, "title": title, "updated_at": updated_at}
-            for chat_id, title, updated_at in connection.execute(
-                "SELECT id, title, updated_at FROM chats ORDER BY updated_at DESC, id"
+        if specialist_id is not None:
+            clean_specialist = (
+                specialist_id.strip()
+                if isinstance(specialist_id, str) and specialist_id.strip()
+                else DEFAULT_SPECIALIST_ID
             )
+            rows = connection.execute(
+                "SELECT id, title, updated_at, specialist_id FROM chats "
+                "WHERE specialist_id = ? ORDER BY updated_at DESC, id",
+                (clean_specialist,),
+            )
+        else:
+            rows = connection.execute(
+                "SELECT id, title, updated_at, specialist_id FROM chats "
+                "ORDER BY updated_at DESC, id"
+            )
+        return [
+            {
+                "id": chat_id,
+                "title": title,
+                "updated_at": updated_at,
+                "specialist_id": row_specialist_id,
+            }
+            for chat_id, title, updated_at, row_specialist_id in rows
         ]
+
+
+def get_chat_specialist(chat_id: str) -> str | None:
+    with closing(_connect()) as connection:
+        row = connection.execute(
+            "SELECT specialist_id FROM chats WHERE id = ?",
+            (chat_id,),
+        ).fetchone()
+    return row[0] if row else None
 
 
 def load_messages(chat_id):

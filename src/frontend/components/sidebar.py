@@ -52,13 +52,14 @@ def render_sidebar() -> None:
             )
         with st.container(key="chat_history_container"):
             for chat in matching_chats:
+                title = " ".join(chat["title"].split())
                 updated = (
                     datetime.fromisoformat(chat["updated_at"])
                     .astimezone()
                     .strftime("%b %d, %Y · %H:%M:%S")
                 )
                 if st.button(
-                    f'{chat["title"]}  \n*{updated}*',
+                    f"{title}  \n*{updated}*",
                     key=f'history_{chat["id"]}',
                     type=(
                         "primary"

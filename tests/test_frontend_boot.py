@@ -117,6 +117,28 @@ class FrontendBootTests(unittest.TestCase):
             self.assertIn('data-active-chat-id="chat-123"', emitted_html)
             self.assertEqual(fake_query_params.get("chat_id"), "chat-123")
 
+    def test_chat_history_title_uses_single_line_ellipsis(self):
+        css = (ROOT / "src" / "frontend" / "styles" / "chatbot.css").read_text(
+            encoding="utf-8"
+        )
+        start = css.index(
+            '[data-testid="stSidebar"] [class*="st-key-history_"] button > div,'
+        )
+        end = css.index(
+            '[data-testid="stSidebar"] [class*="st-key-history_"] button em {',
+            start,
+        )
+        block = css[start:end]
+        for token in (
+            '[data-testid="stSidebar"] [class*="st-key-history_"] button > div > span',
+            "width: 100% !important;",
+            "min-width: 0;",
+            "overflow: hidden;",
+            "white-space: nowrap;",
+            "text-overflow: ellipsis;",
+        ):
+            self.assertIn(token, block)
+
 
 if __name__ == "__main__":
     unittest.main()

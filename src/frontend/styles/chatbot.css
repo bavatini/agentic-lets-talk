@@ -1657,9 +1657,12 @@ body[data-theme="dark"] .brand-logo-dark {
 }
 
 [data-testid="stSidebar"] [class*="st-key-history_"] button {
+    width: 100%;
+    max-width: 100%;
     min-height: 0;
     padding: 5px 10px;
     justify-content: flex-start;
+    overflow: hidden;
     border: 1px solid transparent;
     border-radius: 10px;
     background: transparent;
@@ -1686,18 +1689,28 @@ body[data-theme="dark"] .brand-logo-dark {
 }
 
 [data-testid="stSidebar"] [class*="st-key-history_"] button > div,
+[data-testid="stSidebar"] [class*="st-key-history_"] button > div > span,
 [data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stMarkdownContainer"] {
     display: block !important;
-    width: 100%;
+    width: 100% !important;
+    min-width: 0;
+    max-width: 100%;
     margin: 0;
     padding: 0;
+    overflow: hidden;
     text-align: left !important;
 }
 
 [data-testid="stSidebar"] [class*="st-key-history_"] button p {
+    display: block;
+    width: 100%;
+    max-width: 100%;
     margin: 0;
+    overflow: hidden;
     opacity: 0.86;
     line-height: 1.25;
+    text-overflow: ellipsis;
+    white-space: nowrap;
     transition: opacity 160ms ease;
 }
 

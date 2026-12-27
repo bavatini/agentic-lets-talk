@@ -1698,7 +1698,7 @@ body:has(.st-key-knowledge_upload_drawer) [data-testid="stBottom"] {
 .brand-logo-wrap img {
     display: block;
     width: 100%;
-    max-width: 260px;
+    max-width: 221px;
     height: auto;
     object-fit: contain;
 }

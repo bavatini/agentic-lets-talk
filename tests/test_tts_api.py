@@ -290,7 +290,7 @@ class ChatTTSHelperTests(unittest.TestCase):
 
         html = build_answer_footer_html(
             [
-                {"label": "DOC <1>", "url": "http://localhost:8001/doc?a=1&b=2"},
+                {"label": "DOC <1>", "url": "http://bavatini-api:8001/doc?a=1&b=2"},
                 {"label": "plain", "url": ""},
             ],
             'Say "hello" & <goodbye>',
@@ -298,7 +298,7 @@ class ChatTTSHelperTests(unittest.TestCase):
         self.assertNotIn("\n", html)
         self.assertIn("answer-footer-row", html)
         self.assertIn("DOC &lt;1&gt;", html)
-        self.assertIn("http://localhost:8001/doc?a=1&amp;b=2", html)
+        self.assertIn("http://bavatini-api:8001/doc?a=1&amp;b=2", html)
         self.assertIn("<span>plain</span>", html)
         self.assertIn("tts-controls", html)
         self.assertIn("tts-play-btn", html)

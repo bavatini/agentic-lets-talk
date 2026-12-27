@@ -1631,11 +1631,11 @@ body[data-theme="dark"] .brand-logo-dark {
 
 [data-testid="stSidebar"] .st-key-chat_history_container {
     flex: 1 1 auto;
-    height: calc(100dvh - 436px);
-    max-height: calc(100dvh - 436px);
+    height: calc(100dvh - 356px);
+    max-height: calc(100dvh - 356px);
     min-height: 120px;
     margin-bottom: 0;
-    padding: 0 2px 44px 0;
+    padding: 0 2px 12px 0;
     overflow-x: hidden;
     overflow-y: auto;
     scrollbar-width: thin;
@@ -1643,7 +1643,7 @@ body[data-theme="dark"] .brand-logo-dark {
 }
 
 [data-testid="stSidebar"] .st-key-chat_history_container > div {
-    padding-bottom: 30px;
+    padding-bottom: 8px;
 }
 
 [data-testid="stSidebar"] .st-key-chat_history_container,
@@ -3641,9 +3641,9 @@ body[data-theme="dark"] [data-testid="stSidebar"] .st-key-new_chat button:hover 
     }
 
     [data-testid="stSidebar"] .st-key-chat_history_container {
-        height: calc(100dvh - 406px);
-        max-height: calc(100dvh - 406px);
-        padding-bottom: 40px;
+        height: calc(100dvh - 326px);
+        max-height: calc(100dvh - 326px);
+        padding-bottom: 12px;
     }
 
     [data-testid="stSidebar"] .st-key-sidebar_footer {

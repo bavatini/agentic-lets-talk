@@ -25,27 +25,50 @@ class ProjectStructureTests(unittest.TestCase):
         self.assertEqual(LOG_FILE, ROOT / "data" / "query_log.jsonl")
 
     def test_port_defaults_and_overrides(self):
-        clean_env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in {"API_PORT", "STREAMLIT_PORT", "API_URL"}
+        managed_keys = {
+            "API_HOST",
+            "FRONTEND_HOST",
+            "API_PORT",
+            "STREAMLIT_PORT",
+            "API_URL",
+            "FRONTEND_URL",
         }
+        clean_env = {k: v for k, v in os.environ.items() if k not in managed_keys}
         with patch.dict("os.environ", clean_env, clear=True):
+            self.assertEqual(settings.get_api_host(), "bavatini-api")
+            self.assertEqual(settings.get_frontend_host(), "bavatini-lets-talk")
             self.assertEqual(settings.get_api_port(), 8001)
             self.assertEqual(settings.get_streamlit_port(), 8501)
-            self.assertEqual(settings.get_api_url(), "http://localhost:8001")
+            self.assertEqual(settings.get_api_url(), "http://bavatini-api:8001")
+            self.assertEqual(settings.get_frontend_url(), "http://bavatini-lets-talk:8501")
 
         with patch.dict(
             "os.environ",
-            {"API_PORT": "8090", "STREAMLIT_PORT": "8509"},
+            {
+                "API_HOST": "custom-api",
+                "FRONTEND_HOST": "custom-ui",
+                "API_PORT": "8090",
+                "STREAMLIT_PORT": "8509",
+            },
             clear=False,
         ):
+            self.assertEqual(settings.get_api_host(), "custom-api")
+            self.assertEqual(settings.get_frontend_host(), "custom-ui")
             self.assertEqual(settings.get_api_port(), 8090)
             self.assertEqual(settings.get_streamlit_port(), 8509)
-            self.assertEqual(settings.get_api_url(), "http://localhost:8090")
+            self.assertEqual(settings.get_api_url(), "http://custom-api:8090")
+            self.assertEqual(settings.get_frontend_url(), "http://custom-ui:8509")
 
-        with patch.dict("os.environ", {"API_URL": "http://api.example:9000/"}, clear=False):
+        with patch.dict(
+            "os.environ",
+            {
+                "API_URL": "http://api.example:9000/",
+                "FRONTEND_URL": "http://ui.example:9500/",
+            },
+            clear=False,
+        ):
             self.assertEqual(settings.get_api_url(), "http://api.example:9000")
+            self.assertEqual(settings.get_frontend_url(), "http://ui.example:9500")
 
         for bad_port in ("abc", "70000", "0"):
             with patch.dict("os.environ", {"API_PORT": bad_port}, clear=False):
@@ -53,11 +76,15 @@ class ProjectStructureTests(unittest.TestCase):
                     settings.get_api_port()
 
     def _run_main_with_env(self, overrides: dict[str, str]):
-        env = {
-            k: v
-            for k, v in os.environ.items()
-            if k not in {"API_PORT", "STREAMLIT_PORT", "API_URL"}
+        managed_keys = {
+            "API_HOST",
+            "FRONTEND_HOST",
+            "API_PORT",
+            "STREAMLIT_PORT",
+            "API_URL",
+            "FRONTEND_URL",
         }
+        env = {k: v for k, v in os.environ.items() if k not in managed_keys}
         env.update(
             {
                 "LLM_API_BASE_URL": "http://example.test",
@@ -100,12 +127,23 @@ class ProjectStructureTests(unittest.TestCase):
             ui_cmd[ui_cmd.index("--server.port") : ui_cmd.index("--server.port") + 2],
             ["--server.port", "8501"],
         )
-        urlopen.assert_called_once_with("http://localhost:8001/health", timeout=2)
-        browser.assert_called_once_with("http://localhost:8501")
+        self.assertEqual(
+            ui_cmd[
+                ui_cmd.index("--browser.serverAddress") : ui_cmd.index("--browser.serverAddress") + 2
+            ],
+            ["--browser.serverAddress", "bavatini-lets-talk"],
+        )
+        urlopen.assert_called_once_with("http://bavatini-api:8001/health", timeout=2)
+        browser.assert_called_once_with("http://bavatini-lets-talk:8501")
 
     def test_main_respects_port_env_overrides(self):
         popen, urlopen, browser = self._run_main_with_env(
-            {"API_PORT": "8090", "STREAMLIT_PORT": "8509"}
+            {
+                "API_HOST": "custom-api",
+                "FRONTEND_HOST": "custom-ui",
+                "API_PORT": "8090",
+                "STREAMLIT_PORT": "8509",
+            }
         )
 
         api_cmd = popen.call_args_list[0].args[0]
@@ -117,8 +155,14 @@ class ProjectStructureTests(unittest.TestCase):
             ui_cmd[ui_cmd.index("--server.port") : ui_cmd.index("--server.port") + 2],
             ["--server.port", "8509"],
         )
-        urlopen.assert_called_once_with("http://localhost:8090/health", timeout=2)
-        browser.assert_called_once_with("http://localhost:8509")
+        self.assertEqual(
+            ui_cmd[
+                ui_cmd.index("--browser.serverAddress") : ui_cmd.index("--browser.serverAddress") + 2
+            ],
+            ["--browser.serverAddress", "custom-ui"],
+        )
+        urlopen.assert_called_once_with("http://custom-api:8090/health", timeout=2)
+        browser.assert_called_once_with("http://custom-ui:8509")
 
 
 if __name__ == "__main__":

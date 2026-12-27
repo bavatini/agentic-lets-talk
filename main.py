@@ -41,7 +41,13 @@ except ModuleNotFoundError as exc:
     sys.exit(1)
 
 from src.agent.issue_logging import get_issue_logger
-from src.agent.settings import get_api_port, get_streamlit_port
+from src.agent.settings import (
+    get_api_port,
+    get_api_url,
+    get_frontend_host,
+    get_frontend_url,
+    get_streamlit_port,
+)
 
 issue_logger = get_issue_logger()
 
@@ -70,8 +76,9 @@ except ValueError as exc:
     issue_logger.error("Invalid port configuration: %s", exc)
     print(f"\nERROR: {exc}")
     sys.exit(1)
-API_URL        = f"http://localhost:{API_PORT}"
-FRONTEND_URL   = f"http://localhost:{STREAMLIT_PORT}"
+FRONTEND_HOST  = get_frontend_host()
+API_URL        = get_api_url()
+FRONTEND_URL   = get_frontend_url()
 
 print("\n" +"=" * 55)
 print("  Let's Cook - Intelligent Proffessional Assistant.")
@@ -127,6 +134,7 @@ def start_streamlit() -> subprocess.Popen:
         sys.executable, "-m", "streamlit", "run",
         str(project_dir / "src" / "frontend" / "index.py"),
         "--server.port", str(STREAMLIT_PORT),
+        "--browser.serverAddress", FRONTEND_HOST,
         "--server.headless", "true",
         "--browser.gatherUsageStats", "false",
     ])

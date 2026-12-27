@@ -12,8 +12,9 @@ from streamlit import file_util
 import streamlit.components.v1 as components
 
 from src.agent.issue_logging import get_issue_logger
+from src.agent.settings import get_api_url
 
-API_URL = "http://localhost:8000"
+API_URL = get_api_url()
 FRONTEND_DIR = Path(__file__).resolve().parents[1]
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 issue_logger = get_issue_logger()

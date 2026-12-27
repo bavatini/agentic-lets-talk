@@ -152,7 +152,7 @@ streamlit run src/frontend/index.py     # Restart Frontend
 
 That is it. This single command:
 
-- Starts the FastAPI backend on <http://localhost:8000>
+- Starts the FastAPI backend on <http://localhost:8001>
 - Builds the document index on first run (~30 seconds)
 - Starts the Streamlit UI layer on <http://localhost:8501>
 - Opens your browser automatically
@@ -411,7 +411,7 @@ Try these:
 - Can I recover a deleted task?
 - What happens if I forget my password?
 
-*The API docs are also available at* <http://localhost:8000/docs>
+*The API docs are also available at* <http://localhost:8001/docs>
 
 ---
 
@@ -425,6 +425,8 @@ The application accepts any OpenAI-compatible API through these variables:
 | `LLM_API_KEY` | API key, or omit for a provider that requires no authentication |
 | `LLM_MODEL` | Model name exposed by the provider |
 | `HF_TOKEN` | Optional Hugging Face token for higher model-download rate limits |
+| `API_PORT` | Optional FastAPI backend port (default `8001`) |
+| `STREAMLIT_PORT` | Optional Streamlit UI port (default `8501`) |
 | `TTS_BACKEND` | Optional TTS backend (`edge` by default; `local` is a placeholder returning HTTP `503`) |
 | `TTS_CACHE_MAX_MB` | Optional max size in MB for `data/tts_cache/` (default `50`) |
 | `TTS_CACHE_MAX_FILES` | Optional max cached audio files in `data/tts_cache/` (default `200`) |
@@ -461,7 +463,7 @@ The file is created when the application starts and is excluded from Git.
 | ModuleNotFoundError | Run pip install -r requirements.txt |
 | No API key found error | Check .env exists, and key has no extra spaces |
 | Browser does not open | Go to <http://localhost:8501> manually |
-| Port already in use | Restart machine, or change ports in main.py |
+| Port already in use | Set `API_PORT` / `STREAMLIT_PORT` in `.env`, or stop the conflicting process |
 | 503 model or endpoint not found | For Gemini, set `LLM_API_BASE_URL=https://generativelanguage.googleapis.com/v1beta/openai/` and verify `LLM_MODEL`; restart the app after editing `.env`. |
 | Index builds every time | Do not delete data/index_store/ between runs |
 | Slow first startup | Normal — embedding ~30 docs takes ~30 seconds once |

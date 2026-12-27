@@ -77,7 +77,7 @@ class IssueLoggingTests(unittest.TestCase):
     def test_chatbot_logs_http_failure_without_response_details(self):
         response = requests.Response()
         response.status_code = 503
-        response.url = "http://localhost:8000/query"
+        response.url = "http://localhost:8001/query"
         response._content = b'{"detail":"sensitive provider detail"}'
         app = AppTest.from_file(
             str(Path(__file__).resolve().parents[1] / "src" / "frontend" / "index.py")

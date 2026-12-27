@@ -62,6 +62,48 @@ def _extract_clarification_options(answer: str) -> tuple[str, list[dict]]:
     return clean_answer, options[:6]
 
 
+SPECIALIST_GUIDANCE: dict[str, str] = {
+    "project assistant": (
+        "Focus on timelines, milestones, deliverables, dependencies, risks, "
+        "owners, and action items supported by the context."
+    ),
+    "product assistant": (
+        "Focus on product capabilities, features, plans, workflows, user impact, "
+        "and specifications supported by the context."
+    ),
+    "finance assistant": (
+        "Focus on financial figures, budgets, revenue, costs, pricing, metrics, "
+        "and fiscal comparisons supported by the context."
+    ),
+    "marketing assistant": (
+        "Focus on positioning, messaging, target audiences, campaigns, channels, "
+        "and market highlights supported by the context."
+    ),
+}
+
+
+def build_system_prompt(
+    base_prompt: str,
+    product_name: str,
+    specialist: str | None = None,
+) -> str:
+    """Format the system prompt, optionally appending a grounded specialist role."""
+    prompt = base_prompt.format(product_name=product_name)
+    cleaned = " ".join(specialist.split()) if isinstance(specialist, str) else ""
+    if not cleaned or cleaned.casefold() == "general assistant":
+        return prompt
+    guidance = SPECIALIST_GUIDANCE.get(cleaned.casefold())
+    guidance_line = f"{guidance}\n" if guidance else ""
+    return (
+        f"{prompt}\n\n"
+        f"ACTIVE SPECIALIST ROLE: {cleaned}.\n"
+        f"{guidance_line}"
+        "Tailor your tone, terminology, and framing as this specialist while strictly "
+        "following all grounding, citation, and fallback rules above. Answer ONLY from "
+        "the provided context and never invent information outside retrieved documents."
+    )
+
+
 class RAGPipeline:
     def __init__(self):
         print("Initialising RAG engine...")
@@ -104,7 +146,12 @@ class RAGPipeline:
         self.refresh_knowledge()
         return self.retriever.retrieve(query, category)
 
-    def query(self, question: str, category: str | None = None) -> dict:
+    def query(
+        self,
+        question: str,
+        category: str | None = None,
+        specialist: str | None = None,
+    ) -> dict:
         apply_approved_policy_cases(POLICY_PROPOSALS_FILE, POLICIES_FILE)
         apply_approved_edge_cases(EDGE_CASE_PROPOSALS_FILE, EDGE_CASES_FILE)
         moderation = guard_input(question)
@@ -147,7 +194,9 @@ class RAGPipeline:
         messages = [
             {
                 "role": "system",
-                "content": self.system_prompt.format(product_name="Let's Talk"),
+                "content": build_system_prompt(
+                    self.system_prompt, "Let's Talk", specialist=specialist
+                ),
             },
             {
                 "role": "user",

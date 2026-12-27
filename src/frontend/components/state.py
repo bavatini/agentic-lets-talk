@@ -27,15 +27,33 @@ def initialize_state() -> None:
         "request_in_progress": False,
         "active_request": None,
         "ui_theme": None,
+        "selected_specialist_id": "general",
+        "selected_specialist_label": "General Assistant",
+        "specialist_menu_open": False,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
             st.session_state[key] = value
     if "current_chat_id" not in st.session_state:
         st.session_state.current_chat_id = st.query_params.get("chat_id") or None
+        if st.session_state.current_chat_id:
+            from src.frontend.components.specialist import get_specialist_by_id
+
+            chat_specialist_id = history_call(
+                chat_history.get_chat_specialist, st.session_state.current_chat_id
+            )
+            matched = get_specialist_by_id(chat_specialist_id)
+            if matched is not None:
+                st.session_state.selected_specialist_id = matched["id"]
+                st.session_state.selected_specialist_label = matched["label"]
         if any(message["role"] == "user" for message in st.session_state.messages):
+            active_specialist_id = (
+                st.session_state.get("selected_specialist_id") or "general"
+            )
             st.session_state.current_chat_id = history_call(
-                chat_history.create_chat, st.session_state.messages
+                chat_history.create_chat,
+                st.session_state.messages,
+                active_specialist_id,
             )
     if st.session_state.current_chat_id:
         st.query_params["chat_id"] = st.session_state.current_chat_id
@@ -46,8 +64,11 @@ def initialize_state() -> None:
 
 def save_message(message: dict) -> None:
     if st.session_state.current_chat_id is None:
+        active_specialist_id = (
+            st.session_state.get("selected_specialist_id") or "general"
+        )
         st.session_state.current_chat_id = history_call(
-            chat_history.create_chat, [message]
+            chat_history.create_chat, [message], active_specialist_id
         )
     else:
         history_call(

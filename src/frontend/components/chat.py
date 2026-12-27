@@ -11,6 +11,11 @@ import requests
 import streamlit as st
 
 from src.agent.settings import SUGGESTIONS_FILE
+from src.frontend.components.specialist import (
+    DEFAULT_SPECIALIST_ID,
+    DEFAULT_SPECIALIST_NAME,
+    get_active_specialist,
+)
 from src.frontend.components.state import save_message, stop_request
 from src.frontend.components.ui import (
     API_URL,
@@ -549,12 +554,23 @@ def _render_answer(data: dict) -> None:
     )
 
 
-def _request_worker(request_id: str, question: str, category: str | None) -> None:
+def _request_worker(
+    request_id: str,
+    question: str,
+    category: str | None,
+    specialist: str | None = None,
+) -> None:
     request = request_store()[request_id]
+    payload: dict[str, str | None] = {
+        "question": question,
+        "category": category,
+    }
+    if specialist and specialist.casefold() != DEFAULT_SPECIALIST_NAME.casefold():
+        payload["specialist"] = specialist
     try:
         response = requests.post(
             f"{API_URL}/query",
-            json={"question": question, "category": category},
+            json=payload,
             timeout=QUERY_TIMEOUT_SECONDS,
         )
         response.raise_for_status()
@@ -604,7 +620,11 @@ def _finish_request(request_id: str) -> None:
     request_store().pop(request_id, None)
 
 
-def _ask_and_render(question: str, category: str | None = None) -> None:
+def _ask_and_render(
+    question: str,
+    category: str | None = None,
+    specialist: str | None = None,
+) -> None:
     request_id = uuid.uuid4().hex
     request_store()[request_id] = {
         "cancelled": threading.Event(),
@@ -617,7 +637,7 @@ def _ask_and_render(question: str, category: str | None = None) -> None:
     st.session_state.request_in_progress = True
     threading.Thread(
         target=_request_worker,
-        args=(request_id, question, category),
+        args=(request_id, question, category, specialist),
         daemon=True,
     ).start()
     request = request_store()[request_id]
@@ -734,13 +754,21 @@ def _process_pending_question() -> None:
         return
     question = st.session_state.pending_question
     category = st.session_state.pending_category
+    active = get_active_specialist()
+    is_default = active["id"] == DEFAULT_SPECIALIST_ID
+    specialist_name = None if is_default else active["label"]
     st.session_state.pending_question = None
     st.session_state.pending_category = None
     st.session_state.chat_error = None
+    st.session_state.specialist_menu_open = False
     save_message({"role": "user", "content": question})
     with st.chat_message("user"):
         render_user_question(question)
-    _ask_and_render(question, category)
+    _ask_and_render(
+        question,
+        category=category,
+        specialist=specialist_name,
+    )
     st.rerun()
 
 
@@ -748,14 +776,27 @@ def render_chat() -> None:
     _render_welcome()
     _render_messages()
     _process_pending_question()
-    submission = st.chat_input("Ask anything...")
+    active = get_active_specialist()
+    is_default = active["id"] == DEFAULT_SPECIALIST_ID
+    placeholder = (
+        "Ask anything..."
+        if is_default
+        else f"Ask {active['label']}..."
+    )
+    submission = st.chat_input(placeholder)
     if not submission:
         return
     prompt = submission.strip()
     if prompt:
+        specialist_name = None if is_default else active["label"]
         st.session_state.chat_error = None
+        st.session_state.specialist_menu_open = False
         save_message({"role": "user", "content": prompt})
         with st.chat_message("user"):
             render_user_question(prompt)
-        _ask_and_render(prompt)
+        _ask_and_render(
+            prompt,
+            category=None,
+            specialist=specialist_name,
+        )
         st.rerun()

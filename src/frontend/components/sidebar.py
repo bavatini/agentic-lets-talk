@@ -5,6 +5,7 @@ from datetime import datetime
 import streamlit as st
 
 from src.api import chat_history
+from src.frontend.components.specialist import get_active_specialist
 from src.frontend.components.state import history_call, stop_request
 from src.frontend.components.ui import FRONTEND_DIR, load_png_data_uri
 
@@ -25,7 +26,8 @@ def render_sidebar() -> None:
             placeholder="Find a conversation",
             label_visibility="collapsed",
         )
-        chats = history_call(chat_history.list_chats)
+        active_specialist = get_active_specialist()
+        chats = history_call(chat_history.list_chats, active_specialist["id"])
         st.markdown(
             '<div class="chat-list-heading">'
             f"<span>My conversations ({len(chats)})</span></div>",
@@ -75,6 +77,7 @@ def render_sidebar() -> None:
                     st.session_state.pending_category = None
                     st.session_state.chat_error = None
                     st.session_state.knowledge_upload_open = False
+                    st.session_state.specialist_menu_open = False
                     st.rerun()
         with st.container(key="sidebar_footer"):
             if st.button(
@@ -90,6 +93,7 @@ def render_sidebar() -> None:
                 st.session_state.pending_category = None
                 st.session_state.chat_error = None
                 st.session_state.knowledge_upload_open = False
+                st.session_state.specialist_menu_open = False
                 st.query_params.pop("chat_id", None)
                 st.rerun()
             st.markdown(

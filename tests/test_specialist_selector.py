@@ -166,7 +166,9 @@ class SpecialistSelectorTests(unittest.TestCase):
             post.call_args.kwargs["json"],
             {"question": "General question", "category": None},
         )
-        self.assertEqual(len([b for b in app.button if b.key.startswith("history_")]), 1)
+        history_btns = [b for b in app.button if b.key.startswith("history_")]
+        self.assertEqual(len(history_btns), 1)
+        self.assertTrue(history_btns[0].disabled)
 
         app.button(key="toggle_specialist_menu").click().run()
         self.assertTrue(app.session_state.specialist_menu_open)
@@ -201,15 +203,22 @@ class SpecialistSelectorTests(unittest.TestCase):
                 "specialist": "Finance Assistant",
             },
         )
-        self.assertEqual(len([b for b in app.button if b.key.startswith("history_")]), 1)
+        finance_btns = [b for b in app.button if b.key.startswith("history_")]
+        self.assertEqual(len(finance_btns), 1)
+        self.assertTrue(finance_btns[0].disabled)
 
         app.button(key="toggle_specialist_menu").click().run()
         app.button(key="specialist_opt_general").click().run()
         self.assertEqual(app.session_state.selected_specialist_id, "general")
-        self.assertEqual(len([b for b in app.button if b.key.startswith("history_")]), 1)
-        general_labels = [b.label for b in app.button if b.key.startswith("history_")]
+        general_btns = [b for b in app.button if b.key.startswith("history_")]
+        self.assertEqual(len(general_btns), 1)
+        self.assertFalse(general_btns[0].disabled)
+        general_labels = [b.label for b in general_btns]
         self.assertTrue(any("General question" in lbl for lbl in general_labels))
         self.assertFalse(any("What is revenue?" in lbl for lbl in general_labels))
+        general_btns[0].click().run()
+        reopened_btns = [b for b in app.button if b.key.startswith("history_")]
+        self.assertTrue(reopened_btns[0].disabled)
 
 
 if __name__ == "__main__":

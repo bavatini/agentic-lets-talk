@@ -5,15 +5,13 @@
       "\\b(hey there|howdy|greetings)\\b",
       "\\b(what's up|sup|yo)\\b"
     ],
-    "answer": "Hello! I am a helpful assistant. Ask me about something.",
-    "phrases": [
-      "xin chào",
-      "ni ho"
+    "answer": "Hello! I'm your assistant. How can I help you today?"
+  },
+  "greetings_vn": {
+    "patterns": [
+      "\\b(xin\\s+chào|chào\\s+bạn)\\b"
     ],
-    "answers": {
-      "xin chào": "Xin chào! Tôi có thể giúp gì cho bạn hôm nay?",
-      "ni ho": "Hello! How can I help you today?"
-    }
+    "answer": "Xin chào! Mình là trợ lý thông minh luôn sẵn sàng hỗ trợ. Tôi có thể giúp gì cho bạn hôm nay?"
   },
   "thanks": {
     "patterns": [
@@ -22,11 +20,23 @@
     ],
     "answer": "You're welcome! Let me know if you need anything else."
   },
+  "thanks_vn": {
+    "patterns": [
+      "\\b(cảm ơn|cám ơn|thank you)\\b"
+    ],
+    "answer": "Không có gì! Tôi có thể giúp gì thêm cho bạn?"
+  },
   "farewells": {
     "patterns": [
       "\\b(bye|goodbye|see you|see you later|take care|catch you later|have a good day|good night|goodbye for now|farewell|see you soon|later|see you around|let's talk later|let's sleep well|talk to you later|see you tomorrow|see you next week|hope to see you soon)\\b"
     ],
     "answer": "Goodbye! I’ll be here whenever you need help with Let's Talk."
+  },
+  "farewells_vn": {
+    "patterns": [
+      "\\b(tạm biệt|chào tạm biệt|hẹn gặp lại|hẹn gặp bạn sau|giữ gìn sức khỏe|chúc bạn một ngày tốt lành|chúc ngủ ngon)\\b"
+    ],
+    "answer": "Tạm biệt! Tôi sẽ luôn ở đây khi bạn cần trợ giúp với Let's Talk."
   },
   "motivation": {
     "patterns": [
@@ -40,12 +50,29 @@
     ],
     "answer": "Take it one step at a time—you do not need to solve everything at once. Start with the next clear action, and I can help you work through it."
   },
+  "motivation_vn": {
+    "patterns": [
+      "\\b(khích lệ tôi|tôi cần động lực|cổ vũ tôi|làm tôi vui lên)\\b",
+      "\\b(tôi cảm thấy thiếu động lực|tôi thiếu động lực|tôi muốn bỏ cuộc)\\b",
+      "\\b(tôi mệt mỏi|tôi cảm thấy kiệt sức|tôi cảm thấy cạn năng lượng)\\b",
+      "\\b(tôi bị mất động lực|tôi cảm thấy mất động lực)\\b",
+      "\\b(tôi không có động lực|tôi cảm thấy không có động lực)\\b"
+    ],
+    "answer": "Hãy thực hiện từng bước một, bạn không cần phải giải quyết mọi thứ cùng một lúc. Bắt đầu với hành động rõ ràng tiếp theo, và tôi có thể giúp bạn thực hiện nó."
+  },
   "disappointment": {
     "patterns": [
       "\\b(disappointed|frustrated|upset|let down)\\b",
       "\\b(this is not helpful|you did not help|that did not help|i am unhappy)\\b"
     ],
     "answer": "I’m sorry this response missed what you needed. Please share what was missing or rephrase the question, and I’ll try to help more precisely."
+  },
+  "disappointment_vn": {
+    "patterns": [
+      "\\b(thất vọng|frustrated|upset|let down)\\b",
+      "\\b(điều này không hữu ích|bạn không giúp|điều đó không giúp|tôi không hài lòng)\\b"
+    ],
+    "answer": "Xin lỗi vì phản hồi này không đáp ứng được nhu cầu của bạn. Vui lòng chia sẻ những gì còn thiếu hoặc diễn đạt lại câu hỏi, và tôi sẽ cố gắng giúp bạn chính xác hơn."
   },
   "language_ability": {
     "patterns": [
@@ -220,7 +247,7 @@
       "can you learn math": "As an AI, I can assist with solving math problems and explaining mathematical concepts, though I process information differently than humans learn.",
       "can you read": "Yes, I can read and process your text! How can I assist you today?",
       "bạn tên gì": "Mình là trợ lý thông minh luôn sẵn sàng hỗ trợ bạn. Bạn cần mình giúp gì hôm nay?",
-      "bạn là ai": "Tôi là trợ lý ảo được thiết kế để hỗ trợ bạn. Bạn cần giúp gì hôm nay?"
+      "bạn là ai": "Tôi là trợ lý thông minh được thiết kế để hỗ trợ bạn. Bạn cần giúp gì hôm nay?"
     }
   },
   "noise": {

@@ -1847,18 +1847,24 @@ body[data-theme="dark"] .brand-logo-dark {
     text-align: left;
 }
 
-[data-testid="stSidebar"] [class*="st-key-history_"] button:hover {
+[data-testid="stSidebar"] [class*="st-key-history_"] button:not(:disabled):hover {
     border-color: var(--line);
     background: var(--brand-purple-soft);
     color: var(--sidebar-text);
     box-shadow: none;
 }
 
-[data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"] {
+[data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"],
+[data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"]:disabled,
+[data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"]:hover {
     position: relative;
-    border-color: transparent;
-    background: transparent;
-    color: var(--brand-deep);
+    border-color: transparent !important;
+    background: transparent !important;
+    color: var(--brand-deep) !important;
+    opacity: 1 !important;
+    cursor: default !important;
+    pointer-events: none;
+    box-shadow: none !important;
 }
 
 [data-testid="stSidebar"] [class*="st-key-history_"] [data-testid="stBaseButton-primary"]::before {

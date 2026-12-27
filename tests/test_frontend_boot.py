@@ -85,7 +85,7 @@ class FrontendBootTests(unittest.TestCase):
             '#MainMenu,\n[data-testid="stMainMenu"]',
             "pointer-events: none !important;",
             "pointer-events: auto !important;",
-            "--icon-bot:",
+            "--icon-account:",
             ".st-key-specialist_selector_toolbar",
             ".st-key-specialist_selector_menu",
             "right: 20px !important;",

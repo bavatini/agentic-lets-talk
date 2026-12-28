@@ -2019,7 +2019,7 @@ class OpenUploadedFileTests(unittest.TestCase):
             )
 
     def test_format_answer_hyperlinks_uploaded_sources_only(self):
-        from src.frontend.components.chat import format_answer
+        from src.frontend.components.converse import format_answer
         from src.frontend.components.ui import API_URL
 
         source_links = {
@@ -2090,7 +2090,7 @@ class OpenUploadedFileTests(unittest.TestCase):
         )
 
     def test_format_answer_wraps_title_and_body_paragraphs_without_breaking_markdown(self):
-        from src.frontend.components.chat import format_answer
+        from src.frontend.components.converse import format_answer
 
         polar_bear = (
             'Here is the passage for "The Polar Bear":\n\n'
@@ -2672,7 +2672,7 @@ class VietnameseOCRSupportTests(unittest.TestCase):
             self.assertIn(f"filename*=UTF-8''{quote(filename, safe='')}", disposition)
 
     def test_format_answer_matches_vietnamese_source_links(self):
-        from src.frontend.components.chat import format_answer
+        from src.frontend.components.converse import format_answer
         from src.frontend.components.ui import API_URL
 
         source_links = {
@@ -3313,7 +3313,7 @@ class LargePdfChunkingTests(unittest.TestCase):
     def test_chat_query_worker_uses_higher_timeout_and_friendly_message(self):
         import threading
         import requests
-        from src.frontend.components import chat as chat_component
+        from src.frontend.components import converse as chat_component
 
         req_entry = {
             "cancelled": threading.Event(),
@@ -3323,7 +3323,7 @@ class LargePdfChunkingTests(unittest.TestCase):
         }
         store = {"req-1": req_entry}
         with patch.object(chat_component, "request_store", return_value=store), patch(
-            "src.frontend.components.chat.requests.post",
+            "src.frontend.components.converse.requests.post",
             side_effect=requests.exceptions.ReadTimeout("read timed out"),
         ) as post_mock:
             chat_component._request_worker("req-1", "Xem báo cáo", "png-finance-2025")
@@ -3745,7 +3745,7 @@ class LargeOpenFileCommandTests(unittest.TestCase):
             self.assertNotIn("file_attachment", standalone)
 
     def test_render_file_attachment_truncates_large_text_and_handles_absolute_url(self):
-        from src.frontend.components import chat as chat_component
+        from src.frontend.components import converse as chat_component
 
         large_text = "A" * (chat_component.MAX_INLINE_TEXT_PREVIEW_CHARS + 500)
         fake_resp = Mock()
@@ -3759,7 +3759,7 @@ class LargeOpenFileCommandTests(unittest.TestCase):
             def __exit__(self, *_):
                 return False
 
-        with patch("src.frontend.components.chat.requests.get", return_value=fake_resp) as get_mock, \
+        with patch("src.frontend.components.converse.requests.get", return_value=fake_resp) as get_mock, \
              patch.object(chat_component.st, "link_button") as link_mock, \
              patch.object(chat_component.st, "expander", return_value=_FakeExpander()) as exp_mock, \
              patch.object(chat_component.st, "code") as code_mock, \

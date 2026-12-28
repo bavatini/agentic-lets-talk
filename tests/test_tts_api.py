@@ -248,7 +248,7 @@ class TTSAPITests(unittest.TestCase):
 
 class ChatTTSHelperTests(unittest.TestCase):
     def test_split_answer_and_sources_extracts_sources_and_cleans_speech(self):
-        from src.frontend.components.chat import split_answer_and_sources
+        from src.frontend.components.converse import split_answer_and_sources
         from src.frontend.components.ui import API_URL
 
         source_links = {
@@ -281,7 +281,7 @@ class ChatTTSHelperTests(unittest.TestCase):
         self.assertNotIn("Source:", speakable)
 
     def test_split_answer_and_sources_handles_answer_without_source(self):
-        from src.frontend.components.chat import split_answer_and_sources
+        from src.frontend.components.converse import split_answer_and_sources
 
         body_md, source_items, speakable = split_answer_and_sources(
             "Simple answer without citations."
@@ -291,7 +291,7 @@ class ChatTTSHelperTests(unittest.TestCase):
         self.assertEqual(speakable, "Simple answer without citations.")
 
     def test_prepare_tts_text_cleans_markdown_and_truncates(self):
-        from src.frontend.components.chat import prepare_tts_text
+        from src.frontend.components.converse import prepare_tts_text
 
         raw = (
             "Intro [Docs](https://example.com) and `code`.\n"
@@ -310,7 +310,7 @@ class ChatTTSHelperTests(unittest.TestCase):
         self.assertTrue(truncated.endswith("."))
 
     def test_prepare_tts_text_excludes_transition_and_assumption_framing(self):
-        from src.frontend.components.chat import prepare_tts_text
+        from src.frontend.components.converse import prepare_tts_text
 
         northstar = (
             "Key points to remember about NorthStar Retail Group for your discussion "
@@ -353,7 +353,7 @@ class ChatTTSHelperTests(unittest.TestCase):
         self.assertEqual(prepare_tts_text(single_reply), single_reply)
 
     def test_build_answer_footer_html_is_single_line_and_escaped(self):
-        from src.frontend.components.chat import build_answer_footer_html
+        from src.frontend.components.converse import build_answer_footer_html
 
         html = build_answer_footer_html(
             [
@@ -391,7 +391,7 @@ class ChatTTSHelperTests(unittest.TestCase):
         self.assertEqual(build_answer_footer_html([], ""), "")
 
     def test_build_answer_footer_html_shows_no_information_source_when_requested(self):
-        from src.frontend.components.chat import build_answer_footer_html
+        from src.frontend.components.converse import build_answer_footer_html
 
         fallback_html = build_answer_footer_html(
             [],
@@ -416,7 +416,7 @@ class ChatTTSHelperTests(unittest.TestCase):
         self.assertIn("tts-play-btn", underscore_html)
 
     def test_build_user_question_html_is_single_line_and_escaped(self):
-        from src.frontend.components.chat import build_user_question_html
+        from src.frontend.components.converse import build_user_question_html
 
         raw = 'Can you explain "A" & <B>?\r\nLine 2'
         html = build_user_question_html(raw)
@@ -437,7 +437,7 @@ class ChatTTSHelperTests(unittest.TestCase):
 class LanguageAbilityEdgeCaseTests(unittest.TestCase):
     def test_supported_languages_return_fast_path_yes(self):
         from src.agent.rag.edge_cases import short_circuit_question
-        from src.frontend.components.chat import split_answer_and_sources
+        from src.frontend.components.converse import split_answer_and_sources
 
         for prompt, expected in (
             ("Can you speak Vietnamese?", "Yes, I can speak Vietnamese!"),

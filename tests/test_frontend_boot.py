@@ -72,7 +72,7 @@ class FrontendBootTests(unittest.TestCase):
             self.assertIn('<body data-theme="dark">', dark_resp.text)
 
     def test_toolbar_control_css_audit(self):
-        css = (ROOT / "src" / "frontend" / "styles" / "chatbot.css").read_text(
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
             encoding="utf-8"
         )
         for token in (
@@ -137,7 +137,7 @@ class FrontendBootTests(unittest.TestCase):
             self.assertEqual(fake_query_params.get("chat_id"), "chat-123")
 
     def test_chat_history_title_uses_single_line_ellipsis(self):
-        css = (ROOT / "src" / "frontend" / "styles" / "chatbot.css").read_text(
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
             encoding="utf-8"
         )
         start = css.index(
@@ -172,7 +172,7 @@ class FrontendBootTests(unittest.TestCase):
             self.assertIn(token, script)
 
     def test_chat_title_edit_css_and_bridge_script(self):
-        css = (ROOT / "src" / "frontend" / "styles" / "chatbot.css").read_text(
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
             encoding="utf-8"
         )
         for token in (
@@ -198,7 +198,7 @@ class FrontendBootTests(unittest.TestCase):
             self.assertIn(token, script)
 
     def test_desktop_chat_layout_uses_compact_width_and_extends_table_view(self):
-        css = (ROOT / "src" / "frontend" / "styles" / "chatbot.css").read_text(
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
             encoding="utf-8"
         )
         for token in (
@@ -218,7 +218,7 @@ class FrontendBootTests(unittest.TestCase):
             self.assertIn(token, script)
 
     def test_split_markdown_table_blocks(self):
-        from src.frontend.components.chat import split_markdown_table_blocks
+        from src.frontend.components.converse import split_markdown_table_blocks
 
         plain = "Intro paragraph.\n\n- item 1\n- item 2"
         self.assertEqual(split_markdown_table_blocks(plain), [(plain, False)])

@@ -382,8 +382,8 @@ def _load_app_stylesheet_raw(
 
 
 def _load_stylesheet(initial_theme: str) -> str:
-    """Load chatbot.css with local splash logo, animated scene, and dark rules."""
-    css_path = FRONTEND_DIR / "styles" / "chatbot.css"
+    """Load converse.css with local splash logo, animated scene, and dark rules."""
+    css_path = FRONTEND_DIR / "styles" / "converse.css"
     logo_path = FRONTEND_DIR / "assets" / "bavatini-wordmark.png"
     css = _load_app_stylesheet_raw(
         str(css_path),
@@ -1393,7 +1393,7 @@ def build_boot_html(initial_theme: str = "light") -> str:
         f'<script id="bavatini-boot-js">{_safe_script_content(boot_js)}</script>\n    '
         f'<style id="bavatini-boot-css">{_safe_style_content(build_boot_css())}</style>\n  '
     )
-    css_path = FRONTEND_DIR / "styles" / "chatbot.css"
+    css_path = FRONTEND_DIR / "styles" / "converse.css"
     logo_path = FRONTEND_DIR / "assets" / "bavatini-wordmark.png"
     app_css = _load_app_stylesheet_raw(
         str(css_path),

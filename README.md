@@ -49,9 +49,9 @@ lets-talk/
 │   └── frontend/                       <- Streamlit UI, styles, and assets
 │       ├── assets/                     <- Logos, wordmarks, favicons, and icons
 │       ├── styles/
-│       │   └── chatbot.css             <- Light/dark theme and responsive styles
+│       │   └── converse.css            <- Light/dark theme and responsive styles
 │       ├── components/
-│       │   ├── chat.py                 <- Chat, welcome, TTS controls, and async requests
+│       │   ├── converse.py             <- Chat, welcome, TTS controls, and async requests
 │       │   ├── sidebar.py              <- Conversations and theme control
 │       │   ├── upload.py               <- OCR upload, inline edit, and approval drawer
 │       │   ├── state.py                <- Session and chat persistence

@@ -160,7 +160,7 @@ class SpecialistSelectorTests(unittest.TestCase):
         self.assertEqual(app.session_state.selected_specialist_id, "general")
         self.assertEqual(app.session_state.selected_specialist_label, "General Assistant")
 
-        with patch("src.frontend.components.chat.requests.post", return_value=general_resp) as post:
+        with patch("src.frontend.components.converse.requests.post", return_value=general_resp) as post:
             app.chat_input[0].set_value("General question").run()
         self.assertEqual(
             post.call_args.kwargs["json"],
@@ -192,7 +192,7 @@ class SpecialistSelectorTests(unittest.TestCase):
         self.assertIsNone(app.session_state.current_chat_id)
         self.assertEqual(len([b for b in app.button if b.key.startswith("history_")]), 0)
 
-        with patch("src.frontend.components.chat.requests.post", return_value=finance_resp) as post:
+        with patch("src.frontend.components.converse.requests.post", return_value=finance_resp) as post:
             app.chat_input[0].set_value("What is revenue?").run()
         self.assertFalse(app.exception)
         self.assertEqual(

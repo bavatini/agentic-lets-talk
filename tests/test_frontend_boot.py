@@ -197,6 +197,19 @@ class FrontendBootTests(unittest.TestCase):
         ):
             self.assertIn(token, script)
 
+    def test_desktop_chat_layout_uses_wide_container(self):
+        css = (ROOT / "src" / "frontend" / "styles" / "chatbot.css").read_text(
+            encoding="utf-8"
+        )
+        for token in (
+            "--chat-max-width: 1280px;",
+            "--chat-composer-max-width: 1216px;",
+            "max-width: var(--chat-max-width);",
+            "max-width: var(--chat-max-width) !important;",
+            "max-width: var(--chat-composer-max-width);",
+        ):
+            self.assertIn(token, css)
+
 
 if __name__ == "__main__":
     unittest.main()

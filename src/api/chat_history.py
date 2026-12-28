@@ -12,8 +12,8 @@ DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "chat_history.sql
 DEFAULT_SPECIALIST_ID = "general"
 
 
-def _connect():
-    connection = sqlite3.connect(DATABASE_PATH, timeout=10)
+def _connect(database_path: Path | None = None):
+    connection = sqlite3.connect(database_path or DATABASE_PATH, timeout=10)
     connection.execute("PRAGMA foreign_keys = ON")
     return connection
 
@@ -140,15 +140,67 @@ def load_messages(chat_id):
     return messages
 
 
-def compact() -> tuple[int, int]:
+def list_chats_oldest(database_path: Path | None = None) -> list[dict]:
+    """Return chats ordered oldest-first by updated_at, created_at, id."""
+    db_path = Path(database_path) if database_path is not None else DATABASE_PATH
+    if not db_path.exists():
+        return []
+    with closing(_connect(db_path)) as connection:
+        rows = connection.execute(
+            """
+            SELECT c.id, c.title, c.created_at, c.updated_at, c.specialist_id,
+                   COUNT(m.id) AS message_count
+            FROM chats c
+            LEFT JOIN messages m ON m.chat_id = c.id
+            GROUP BY c.id
+            ORDER BY c.updated_at ASC, c.created_at ASC, c.id ASC
+            """
+        ).fetchall()
+    return [
+        {
+            "id": chat_id,
+            "title": title,
+            "created_at": created_at,
+            "updated_at": updated_at,
+            "specialist_id": specialist_id,
+            "message_count": message_count,
+        }
+        for chat_id, title, created_at, updated_at, specialist_id, message_count in rows
+    ]
+
+
+def delete_chats(
+    chat_ids: list[str], database_path: Path | None = None
+) -> int:
+    """Delete the given chat IDs and cascade-delete their messages."""
+    db_path = Path(database_path) if database_path is not None else DATABASE_PATH
+    unique_ids = [cid for cid in dict.fromkeys(chat_ids) if cid]
+    if not unique_ids or not db_path.exists():
+        return 0
+    deleted = 0
+    chunk_size = 200
+    with closing(_connect(db_path)) as connection, connection:
+        for start in range(0, len(unique_ids), chunk_size):
+            batch = unique_ids[start : start + chunk_size]
+            placeholders = ",".join("?" for _ in batch)
+            cursor = connection.execute(
+                f"DELETE FROM chats WHERE id IN ({placeholders})",
+                batch,
+            )
+            deleted += max(0, cursor.rowcount)
+    return deleted
+
+
+def compact(database_path: Path | None = None) -> tuple[int, int]:
     """VACUUM the chat history SQLite database and return (bytes_before, bytes_after)."""
-    if not DATABASE_PATH.exists():
+    db_path = Path(database_path) if database_path is not None else DATABASE_PATH
+    if not db_path.exists():
         return 0, 0
-    before = DATABASE_PATH.stat().st_size
-    connection = sqlite3.connect(DATABASE_PATH, isolation_level=None, timeout=10)
+    before = db_path.stat().st_size
+    connection = sqlite3.connect(db_path, isolation_level=None, timeout=10)
     try:
         connection.execute("VACUUM")
     finally:
         connection.close()
-    after = DATABASE_PATH.stat().st_size
+    after = db_path.stat().st_size
     return before, after

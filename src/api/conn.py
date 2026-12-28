@@ -22,6 +22,7 @@ from src.agent.issue_logging import get_issue_logger
 from src.agent.feedback.review import queue_for_review
 from src.agent.observability.queries import log_query
 from src.agent.ingestion import ManualUploadStore, extract_dataset_document
+from src.agent.ingestion.housekeeper import ALLOWED_SCOPES as HOUSEKEEPER_SCOPES
 from src.agent.ingestion.ocr import ExtractedDatasetDocument
 from src.agent.ingestion.store import _fold_vietnamese
 from src.agent.rag_engine import get_engine
@@ -127,6 +128,18 @@ class BatchImportReviewRequest(BaseModel):
 class UpdateImportExtractedRequest(BaseModel):
     extracted: ExtractedDatasetDocument
     editor: str = Field(default="reviewer", min_length=1, max_length=120)
+
+
+class HousekeeperCleanRequest(BaseModel):
+    scope: str = Field(default="all")
+    category: Optional[str] = None
+    limit: Optional[int] = Field(default=None, ge=1, le=500)
+    older_than_days: Optional[float] = Field(default=None, gt=0)
+    keep_latest: Optional[int] = Field(default=None, ge=0, le=500)
+    dry_run: bool = True
+    compact: bool = True
+    actor: str = Field(default="api", min_length=1, max_length=120)
+    reason: str = Field(default="", max_length=500)
 
 
 class TTSRequest(BaseModel):
@@ -610,3 +623,55 @@ def dataset_metrics():
 @app.get("/datasets/audit", summary="Read the dataset approval audit log")
 def dataset_audit(limit: int = 100):
     return {"events": upload_store.list_audit_events(limit)}
+
+
+@app.get("/housekeeper/audit", summary="Audit oldest local data and records")
+def housekeeper_audit(
+    scope: str = "all",
+    category: Optional[str] = None,
+    limit: Optional[int] = None,
+    older_than_days: Optional[float] = None,
+    before: Optional[str] = None,
+    keep_latest: Optional[int] = None,
+):
+    if scope not in HOUSEKEEPER_SCOPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid scope. Must be one of: {', '.join(sorted(HOUSEKEEPER_SCOPES))}.",
+        )
+    if limit is not None and not (1 <= limit <= 500):
+        raise HTTPException(status_code=422, detail="limit must be between 1 and 500.")
+    if older_than_days is not None and older_than_days <= 0:
+        raise HTTPException(status_code=422, detail="older_than_days must be greater than 0.")
+    if keep_latest is not None and not (0 <= keep_latest <= 500):
+        raise HTTPException(status_code=422, detail="keep_latest must be between 0 and 500.")
+    older_than_hours = older_than_days * 24.0 if older_than_days is not None else None
+    return get_engine().housekeeper.audit(
+        scope=scope,
+        category=category,
+        limit=limit,
+        older_than_hours=older_than_hours,
+        before=before,
+        keep_latest=keep_latest,
+    )
+
+
+@app.post("/housekeeper/clean", summary="Dry-run or clean oldest local data and records")
+def housekeeper_clean(req: HousekeeperCleanRequest):
+    if req.scope not in HOUSEKEEPER_SCOPES:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Invalid scope. Must be one of: {', '.join(sorted(HOUSEKEEPER_SCOPES))}.",
+        )
+    older_than_hours = req.older_than_days * 24.0 if req.older_than_days is not None else None
+    return get_engine().housekeeper.clean(
+        scope=req.scope,
+        category=req.category,
+        limit=req.limit,
+        older_than_hours=older_than_hours,
+        keep_latest=req.keep_latest,
+        dry_run=req.dry_run,
+        actor=req.actor,
+        reason=req.reason,
+        compact=req.compact,
+    )

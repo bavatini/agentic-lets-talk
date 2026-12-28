@@ -10,6 +10,7 @@ from src.agent.models.semantic import create_encoder, create_reranker
 from src.agent.feedback.review import export_approved_corrections
 from src.agent.gateway import AIGateway, guard_input
 from src.agent.ingestion import (
+    Housekeeper,
     ManualUploadStore,
     parse_open_file_command,
     parse_open_file_request,
@@ -434,6 +435,10 @@ class RAGPipeline:
         self.gateway = AIGateway(self.client, self.model)
         self.dataset_sql = DatasetSqlTool()
         self.upload_store = ManualUploadStore()
+        self.housekeeper = Housekeeper(
+            upload_store=self.upload_store,
+            on_knowledge_changed=self.refresh_knowledge,
+        )
         self.system_prompt, self.user_template = load_prompts()
         self.chunks, self.database, self.collection = load_or_build_index(self.encoder)
         self.retriever = Retriever(
@@ -483,6 +488,11 @@ class RAGPipeline:
         sql_answer = self.dataset_sql.answer(question)
         if sql_answer:
             return sql_answer
+        housekeeper_answer = self.housekeeper.handle_query(
+            question, category=category
+        )
+        if housekeeper_answer:
+            return housekeeper_answer
         disambiguation = self._disambiguate_open_command(question)
         if disambiguation:
             return disambiguation

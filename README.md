@@ -21,15 +21,14 @@ lets-talk/
 │   │   │   ├── edge_cases.json         <- Conversational edge cases & language ability
 │   │   │   ├── policies.json           <- Deterministic AI policy rules
 │   │   │   └── suggestions.json        <- Welcome-screen suggestions
-│   │   └── records/                    <- Approved manual uploads (gitignored)
-│   │       └── <category>/<original-name>.txt
+│   │   └── records/                    <- Approved manual uploads
 │   ├── prompts/
 │   │   ├── system.txt                  <- Runtime assistant system prompt
 │   │   ├── user_template.txt           <- Runtime assistant user template
 │   │   ├── extraction.txt              <- Base OCR extraction prompt
-│   │   └── cooking/                    <- Category-learned OCR prompts (gitignored)
+│   │   └── cooking/                    <- Category-learned OCR prompts
 │   ├── index_store/                    <- Auto-created persistent vector index
-│   └── tts_cache/                      <- Auto-created bounded TTS audio cache (gitignored)
+│   └── tts_cache/                      <- Auto-created bounded TTS audio cache
 ├── notebooks/                          <- Optional exploration and learning notebooks
 ├── src/
 │   ├── agent/

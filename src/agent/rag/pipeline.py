@@ -10,6 +10,7 @@ from src.agent.models.semantic import create_encoder, create_reranker
 from src.agent.feedback.review import export_approved_corrections
 from src.agent.gateway import AIGateway, guard_input
 from src.agent.ingestion import (
+    Housekeeper,
     ManualUploadStore,
     parse_open_file_command,
     parse_open_file_request,
@@ -434,6 +435,10 @@ class RAGPipeline:
         self.gateway = AIGateway(self.client, self.model)
         self.dataset_sql = DatasetSqlTool()
         self.upload_store = ManualUploadStore()
+        self.housekeeper = Housekeeper(
+            upload_store=self.upload_store,
+            on_knowledge_changed=self.refresh_knowledge,
+        )
         self.system_prompt, self.user_template = load_prompts()
         self.chunks, self.database, self.collection = load_or_build_index(self.encoder)
         self.retriever = Retriever(
@@ -483,6 +488,11 @@ class RAGPipeline:
         sql_answer = self.dataset_sql.answer(question)
         if sql_answer:
             return sql_answer
+        housekeeper_answer = self.housekeeper.handle_query(
+            question, category=category
+        )
+        if housekeeper_answer:
+            return housekeeper_answer
         disambiguation = self._disambiguate_open_command(question)
         if disambiguation:
             return disambiguation
@@ -570,46 +580,137 @@ class RAGPipeline:
             }
         return links
 
+    def _find_section_matches_for_open(self, req: dict) -> list[dict]:
+        matches = self.upload_store.find_uploaded_sections(req["target"])
+        if not matches and req.get("section_query"):
+            combined = f"{req['target']} {req['section_query']}"
+            matches = self.upload_store.find_uploaded_sections(combined)
+        return matches
+
     def _disambiguate_open_command(self, question: str) -> dict | None:
         parsed = parse_open_file_command(question)
         if parsed is None:
             return None
         target, _ = parsed
         matches = self.upload_store.find_uploaded_files(target)
-        if len(matches) <= 1:
+        if len(matches) == 1:
             return None
-        options: list[dict] = []
-        for item in matches[:6]:
-            filename = item["filename"]
-            stem = Path(filename).stem
-            title = (item.get("title") or stem).strip()
-            record_key = (item.get("record_key") or "").strip()
-            if (
-                record_key
-                and record_key.casefold() != title.casefold()
-                and record_key.casefold() != stem.casefold()
-            ):
-                label = f"{record_key} — {title} ({filename})"
-            else:
-                label = f"{title} ({filename})"
-            options.append(
+        if len(matches) > 1:
+            options: list[dict] = []
+            for item in matches[:6]:
+                filename = item["filename"]
+                stem = Path(filename).stem
+                title = (item.get("title") or stem).strip()
+                record_key = (item.get("record_key") or "").strip()
+                if (
+                    record_key
+                    and record_key.casefold() != title.casefold()
+                    and record_key.casefold() != stem.casefold()
+                ):
+                    label = f"{record_key} — {title} ({filename})"
+                else:
+                    label = f"{title} ({filename})"
+                options.append(
+                    {
+                        "label": label,
+                        "question": f"Open {filename}",
+                        "category": item.get("category") or None,
+                    }
+                )
+            return {
+                "answer": (
+                    f'I found multiple documents matching "{target}". '
+                    "Which one would you like to open?"
+                ),
+                "sources": [],
+                "source_links": {},
+                "clarification_options": options,
+                "ok": True,
+                "confidence": 1.0,
+                "fast_path": True,
+            }
+
+        req = parse_open_file_request(question)
+        if req is None or req["section_index"] is not None or req["section_range"] is not None:
+            return None
+        sec_matches = self._find_section_matches_for_open(req)
+        if len(sec_matches) <= 1:
+            return None
+        vi = req["language"] == "vi"
+        sec_options: list[dict] = []
+        for match in sec_matches[:6]:
+            filename = match["filename"]
+            sec_idx = match["section_index"]
+            heading = _truncate_label(match["section_heading"], 56)
+            sec_options.append(
                 {
-                    "label": label,
-                    "question": f"Open {filename}",
-                    "category": item.get("category") or None,
+                    "label": f"{sec_idx}. {heading} ({filename})",
+                    "question": (
+                        f"Mở {filename} — mục {sec_idx}"
+                        if vi
+                        else f"Open {filename} — section {sec_idx}"
+                    ),
+                    "category": match.get("category") or None,
                 }
             )
+        prompt = (
+            f'Tôi tìm thấy nhiều mục khớp với "{req["target"]}". Bạn muốn mở mục nào?'
+            if vi
+            else f'I found multiple sections matching "{req["target"]}". Which one would you like to open?'
+        )
         return {
-            "answer": (
-                f'I found multiple documents matching "{target}". '
-                "Which one would you like to open?"
-            ),
+            "answer": prompt,
             "sources": [],
             "source_links": {},
-            "clarification_options": options,
+            "clarification_options": sec_options,
             "ok": True,
             "confidence": 1.0,
             "fast_path": True,
+        }
+
+    def _resolve_direct_open_by_import_id(self, import_id: str) -> dict | None:
+        openable = self.upload_store.get_openable_document(import_id)
+        if not openable or openable.get("status") != "approved":
+            return None
+        filename = openable["filename"]
+        doc_id = Path(filename).stem
+        category = openable.get("category") or None
+        document: dict | None = None
+        if isinstance(openable.get("document"), dict) and openable["document"]:
+            document = openable["document"]
+        if document is None and openable.get("output_path"):
+            out_path = Path(openable["output_path"])
+            if out_path.is_file():
+                document = _document_from_text_file(
+                    out_path, openable.get("title") or doc_id
+                )
+        if document is None:
+            self.refresh_knowledge()
+            doc_chunks = [
+                c
+                for c in self.chunks
+                if c.get("doc_id", "").casefold() == doc_id.casefold()
+            ]
+            if not doc_chunks:
+                return None
+            document = _document_from_chunks(
+                doc_chunks, openable.get("title") or doc_id
+            )
+        link_entry = {
+            "import_id": openable["import_id"],
+            "filename": filename,
+            "record_key": openable.get("record_key", ""),
+            "title": document.get("title") or openable.get("title") or doc_id,
+            "media_type": openable.get("media_type", ""),
+            "url": openable.get("url", ""),
+        }
+        return {
+            "doc_id": doc_id,
+            "filename": filename,
+            "category": category,
+            "document": document,
+            "link_entry": link_entry,
+            "source_links": {doc_id: link_entry},
         }
 
     def _resolve_direct_open_target(self, target: str) -> dict | None:
@@ -699,6 +800,23 @@ class RAGPipeline:
         if req is None:
             return None
         resolved = self._resolve_direct_open_target(req["target"])
+        if (
+            resolved is None
+            and req["section_index"] is None
+            and req["section_range"] is None
+        ):
+            sec_matches = self._find_section_matches_for_open(req)
+            if len(sec_matches) == 1:
+                matched_sec = sec_matches[0]
+                resolved = self._resolve_direct_open_by_import_id(
+                    matched_sec["import_id"]
+                )
+                if resolved is not None:
+                    req = {
+                        **req,
+                        "section_index": matched_sec["section_index"],
+                        "section_query": None,
+                    }
         if resolved is None:
             return None
 

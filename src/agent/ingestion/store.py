@@ -989,6 +989,124 @@ class ManualUploadStore:
         matches = self.find_uploaded_files(query)
         return matches[0] if matches else None
 
+    def find_uploaded_sections(self, query: str) -> list[dict]:
+        cleaned = _clean_open_target(query)
+        if not cleaned:
+            return []
+        query_lower = unicodedata.normalize("NFC", cleaned).casefold()
+        query_norm = _normalize_lookup(cleaned)
+        query_folded = _normalize_lookup_folded(cleaned)
+        query_tokens = [token for token in query_norm.split() if token]
+        query_folded_tokens = [token for token in query_folded.split() if token]
+        if not query_norm:
+            return []
+
+        with self._connect() as connection:
+            approved_rows = connection.execute(
+                """
+                SELECT record_key, document_json, output_path,
+                       import_id, source_filename, original_path, media_type
+                FROM approved_dataset_records
+                ORDER BY approved_at DESC
+                """
+            ).fetchall()
+
+        scored: list[tuple[tuple[float, int, int, int], dict]] = []
+        for doc_idx, row in enumerate(approved_rows):
+            import_id = row["import_id"]
+            filename = row["source_filename"]
+            if not import_id or not filename:
+                continue
+            try:
+                document = json.loads(row["document_json"])
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(document, dict):
+                continue
+
+            ordered_headings: list[tuple[int, str]] = []
+            for raw_sec in document.get("sections") or []:
+                if not isinstance(raw_sec, dict):
+                    continue
+                content = str(raw_sec.get("content") or "").strip()
+                if not content:
+                    continue
+                heading = str(raw_sec.get("heading") or "").strip() or "Section"
+                ordered_headings.append((len(ordered_headings) + 1, heading))
+
+            qa_pairs = [
+                q for q in (document.get("qa_pairs") or []) if isinstance(q, dict)
+            ]
+            if any(str(q.get("question") or "").strip() for q in qa_pairs):
+                ordered_headings.append(
+                    (len(ordered_headings) + 1, "Questions and answers")
+                )
+
+            category = document.get("category", "")
+            title = document.get("title", Path(filename).stem)
+            media_type = _guess_media_type(filename, row["media_type"])
+            doc_id = Path(filename).stem
+            url = f"/datasets/imports/{import_id}/file"
+
+            for sec_idx, heading in ordered_headings:
+                heading_lower = unicodedata.normalize("NFC", heading).casefold()
+                heading_norm = _normalize_lookup(heading)
+                heading_folded = _normalize_lookup_folded(heading)
+
+                tier: float | None = None
+                length_diff = 0
+                if heading_lower == query_lower:
+                    tier = 0
+                elif heading_norm == query_norm:
+                    tier = 1
+                elif query_folded and heading_folded == query_folded:
+                    tier = 1.5
+                elif len(query_norm) >= 4 and query_norm in heading_norm:
+                    tier = 2
+                    length_diff = abs(len(heading_norm) - len(query_norm))
+                elif (
+                    len(query_folded) >= 4
+                    and query_folded
+                    and query_folded in heading_folded
+                ):
+                    tier = 2.5
+                    length_diff = abs(len(heading_folded) - len(query_folded))
+                elif len(query_tokens) >= 2 and all(
+                    token in heading_norm.split() for token in query_tokens
+                ):
+                    tier = 3
+                    length_diff = abs(len(heading_norm) - len(query_norm))
+                elif len(query_folded_tokens) >= 2 and all(
+                    token in heading_folded.split() for token in query_folded_tokens
+                ):
+                    tier = 3.5
+                    length_diff = abs(len(heading_folded) - len(query_folded))
+
+                if tier is not None:
+                    scored.append(
+                        (
+                            (tier, length_diff, doc_idx, sec_idx),
+                            {
+                                "import_id": import_id,
+                                "filename": filename,
+                                "doc_id": doc_id,
+                                "title": title,
+                                "record_key": row["record_key"],
+                                "category": category,
+                                "media_type": media_type,
+                                "url": url,
+                                "section_index": sec_idx,
+                                "section_heading": heading,
+                            },
+                        )
+                    )
+
+        if not scored:
+            return []
+        scored.sort(key=lambda entry: entry[0])
+        best_tier = scored[0][0][0]
+        return [item for (tier, _, _, _), item in scored if tier == best_tier]
+
     def update_extracted(
         self,
         import_id: str,
@@ -1250,8 +1368,7 @@ class ManualUploadStore:
                 )
         return self.get_import(import_id)
 
-    def compact_storage(self) -> dict:
-        """Remove unreferenced upload artifacts and VACUUM the uploads database."""
+    def _active_upload_files(self) -> set[Path]:
         with self._connect() as connection:
             approved_rows = connection.execute(
                 """
@@ -1296,26 +1413,489 @@ class ManualUploadStore:
             )
             if resolved is not None:
                 active_files.add(resolved)
+        return active_files
 
+    def _inside_records(self, path: Path) -> Path:
+        resolved = path.resolve()
+        records_root = (self.dataset_dir / "records").resolve()
+        if records_root in resolved.parents:
+            return resolved
+        raise ValueError("Stored dataset path is outside the records directory.")
+
+    def _prune_empty_record_dirs(self, start_dir: Path) -> None:
+        records_root = (self.dataset_dir / "records").resolve()
+        try:
+            current = start_dir.resolve()
+        except OSError:
+            return
+        while records_root in current.parents:
+            if not current.is_dir():
+                current = current.parent
+                continue
+            try:
+                if any(current.iterdir()):
+                    break
+                current.rmdir()
+            except OSError:
+                break
+            current = current.parent
+
+    def list_approved_records_ordered(
+        self,
+        category: str | None = None,
+        oldest_first: bool = True,
+    ) -> list[dict]:
+        order = "ASC" if oldest_first else "DESC"
+        target_category = (category or "").strip().casefold()
+        with self._connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT record_key, document_json, output_path, import_id,
+                       source_filename, original_path, approved_at, approved_by
+                FROM approved_dataset_records
+                ORDER BY approved_at {order}, record_key {order}
+                """
+            ).fetchall()
+
+        results: list[dict] = []
+        for row in rows:
+            try:
+                doc = json.loads(row["document_json"])
+            except (TypeError, ValueError):
+                doc = {}
+            if not isinstance(doc, dict):
+                doc = {}
+            row_category = str(doc.get("category") or "").strip()
+            if target_category and row_category.casefold() != target_category:
+                continue
+            filename = row["source_filename"] or ""
+            title = str(doc.get("title") or Path(filename).stem or row["record_key"]).strip()
+            resolved_output: Path | None = None
+            output_size = 0
+            if row["output_path"]:
+                try:
+                    candidate = self._inside_records(Path(row["output_path"]))
+                    if candidate.is_file():
+                        resolved_output = candidate
+                        output_size = candidate.stat().st_size
+                except (ValueError, OSError):
+                    resolved_output = None
+            resolved_upload = (
+                self._resolve_upload_path(
+                    row["import_id"] or "",
+                    filename,
+                    row["original_path"],
+                    category=row_category,
+                )
+                if row["import_id"]
+                else None
+            )
+            upload_size = 0
+            if resolved_upload is not None:
+                try:
+                    upload_size = resolved_upload.stat().st_size
+                except OSError:
+                    upload_size = 0
+            results.append(
+                {
+                    "record_key": row["record_key"],
+                    "title": title,
+                    "category": row_category,
+                    "filename": filename or (resolved_output.name if resolved_output else ""),
+                    "import_id": row["import_id"],
+                    "approved_at": row["approved_at"],
+                    "approved_by": row["approved_by"],
+                    "output_path": str(resolved_output) if resolved_output else None,
+                    "upload_path": str(resolved_upload) if resolved_upload else None,
+                    "size_bytes": output_size + upload_size,
+                }
+            )
+        return results
+
+    def delete_approved_record(
+        self,
+        record_key: str,
+        actor: str = "housekeeper",
+        reason: str = "",
+    ) -> dict | None:
+        cleanup_targets: list[tuple[str, str | None]] = []
         removed_files = 0
         reclaimed_bytes = 0
+        category = ""
+        title = ""
+        filename = ""
+
+        with self._connect() as connection:
+            approved = connection.execute(
+                """
+                SELECT record_key, document_json, output_path, import_id,
+                       source_filename, original_path
+                FROM approved_dataset_records
+                WHERE record_key = ?
+                """,
+                (record_key,),
+            ).fetchone()
+            if approved is None:
+                return None
+
+            try:
+                doc = json.loads(approved["document_json"])
+            except (TypeError, ValueError):
+                doc = {}
+            if isinstance(doc, dict):
+                category = str(doc.get("category") or "").strip()
+                title = str(doc.get("title") or "").strip()
+            filename = approved["source_filename"] or ""
+            if not title:
+                title = Path(filename).stem if filename else record_key
+
+            if approved["output_path"]:
+                try:
+                    resolved_output = self._inside_records(Path(approved["output_path"]))
+                except (ValueError, OSError):
+                    resolved_output = None
+                if resolved_output is not None and resolved_output.is_file():
+                    try:
+                        reclaimed_bytes += resolved_output.stat().st_size
+                        resolved_output.unlink()
+                        removed_files += 1
+                    except OSError:
+                        pass
+                    self._prune_empty_record_dirs(resolved_output.parent)
+
+            if approved["import_id"]:
+                cleanup_targets.append((approved["import_id"], approved["original_path"]))
+            approved_imports = connection.execute(
+                """
+                SELECT id, original_path
+                FROM dataset_imports
+                WHERE record_key = ? AND status = 'approved'
+                """,
+                (record_key,),
+            ).fetchall()
+            for imp_row in approved_imports:
+                cleanup_targets.append((imp_row["id"], imp_row["original_path"]))
+
+            connection.execute(
+                "DELETE FROM approved_dataset_records WHERE record_key = ?",
+                (record_key,),
+            )
+            connection.execute(
+                "DELETE FROM dataset_imports WHERE record_key = ? AND status = 'approved'",
+                (record_key,),
+            )
+            self._audit_locked(
+                connection,
+                approved["import_id"] or record_key,
+                "housekeeper_cleaned_record",
+                actor,
+                {
+                    "record_key": record_key,
+                    "filename": filename,
+                    "category": category,
+                    "reason": reason.strip(),
+                    "output_path": approved["output_path"],
+                },
+            )
+
+        seen_targets: set[tuple[str, str | None]] = set()
+        if cleanup_targets:
+            with self._connect() as connection:
+                for target_id, target_path in cleanup_targets:
+                    key = (target_id, target_path)
+                    if key in seen_targets:
+                        continue
+                    seen_targets.add(key)
+                    still_active = connection.execute(
+                        """
+                        SELECT 1 FROM approved_dataset_records WHERE import_id = ?
+                        UNION
+                        SELECT 1 FROM dataset_imports
+                        WHERE id = ? AND status = 'pending'
+                        """,
+                        (target_id, target_id),
+                    ).fetchone()
+                    if not still_active:
+                        files_rm, bytes_rm = self._remove_upload_artifact(
+                            target_id, target_path
+                        )
+                        removed_files += files_rm
+                        reclaimed_bytes += bytes_rm
+
+        if category:
+            try:
+                if self.list_approved_documents(category):
+                    self.sync_category_prompt(category)
+            except Exception as exc:
+                issue_logger.warning(
+                    "Category prompt sync failed after housekeeper cleanup for %s: %s",
+                    category,
+                    type(exc).__name__,
+                )
+
+        return {
+            "record_key": record_key,
+            "filename": filename,
+            "category": category,
+            "title": title,
+            "removed_files": removed_files,
+            "reclaimed_bytes": reclaimed_bytes,
+        }
+
+    def list_imports_by_age(
+        self,
+        statuses: tuple[str, ...] = ("rejected",),
+        category: str | None = None,
+        include_superseded: bool = False,
+    ) -> list[dict]:
+        target_category = (category or "").strip().casefold()
+        allowed_statuses = tuple(s for s in statuses if s in {"pending", "approved", "rejected"})
+        if not allowed_statuses and not include_superseded:
+            return []
+
+        with self._connect() as connection:
+            active_import_ids = {
+                row["import_id"]
+                for row in connection.execute(
+                    "SELECT import_id FROM approved_dataset_records WHERE import_id IS NOT NULL"
+                ).fetchall()
+            }
+            rows = connection.execute(
+                """
+                SELECT id, filename, original_path, record_key, extracted_json,
+                       status, created_at, reviewed_at
+                FROM dataset_imports
+                ORDER BY created_at ASC, id ASC
+                """
+            ).fetchall()
+
+        results: list[dict] = []
+        for row in rows:
+            status = row["status"]
+            is_superseded = status == "approved" and row["id"] not in active_import_ids
+            if status not in allowed_statuses and not (include_superseded and is_superseded):
+                continue
+            try:
+                doc = json.loads(row["extracted_json"])
+            except (TypeError, ValueError):
+                doc = {}
+            if not isinstance(doc, dict):
+                doc = {}
+            row_category = str(doc.get("category") or "").strip()
+            if target_category and row_category.casefold() != target_category:
+                continue
+            filename = row["filename"] or ""
+            title = str(doc.get("title") or Path(filename).stem or row["record_key"]).strip()
+            resolved_upload = self._resolve_upload_path(
+                row["id"],
+                filename,
+                row["original_path"],
+                category=row_category,
+            )
+            size_bytes = 0
+            if resolved_upload is not None:
+                try:
+                    size_bytes = resolved_upload.stat().st_size
+                except OSError:
+                    size_bytes = 0
+            results.append(
+                {
+                    "import_id": row["id"],
+                    "filename": filename,
+                    "record_key": row["record_key"],
+                    "title": title,
+                    "category": row_category,
+                    "status": "superseded" if is_superseded else status,
+                    "created_at": row["created_at"],
+                    "reviewed_at": row["reviewed_at"],
+                    "upload_path": str(resolved_upload) if resolved_upload else None,
+                    "size_bytes": size_bytes,
+                }
+            )
+        return results
+
+    def delete_import_record(
+        self,
+        import_id: str,
+        actor: str = "housekeeper",
+        reason: str = "",
+    ) -> dict | None:
+        removed_files = 0
+        reclaimed_bytes = 0
+        with self._connect() as connection:
+            active_ref = connection.execute(
+                "SELECT 1 FROM approved_dataset_records WHERE import_id = ? LIMIT 1",
+                (import_id,),
+            ).fetchone()
+            if active_ref is not None:
+                raise ValueError(
+                    "Cannot delete an import linked to an active approved record."
+                )
+            row = connection.execute(
+                "SELECT id, filename, original_path, status, record_key "
+                "FROM dataset_imports WHERE id = ?",
+                (import_id,),
+            ).fetchone()
+            if row is None:
+                return None
+            connection.execute(
+                "DELETE FROM dataset_imports WHERE id = ?",
+                (import_id,),
+            )
+            self._audit_locked(
+                connection,
+                import_id,
+                "housekeeper_cleaned_import",
+                actor,
+                {
+                    "record_key": row["record_key"],
+                    "filename": row["filename"],
+                    "status": row["status"],
+                    "reason": reason.strip(),
+                },
+            )
+
+        with self._connect() as connection:
+            still_active = connection.execute(
+                """
+                SELECT 1 FROM approved_dataset_records WHERE import_id = ?
+                UNION
+                SELECT 1 FROM dataset_imports
+                WHERE id = ? AND status = 'pending'
+                """,
+                (import_id, import_id),
+            ).fetchone()
+            if not still_active:
+                removed_files, reclaimed_bytes = self._remove_upload_artifact(
+                    import_id, row["original_path"]
+                )
+        return {
+            "import_id": import_id,
+            "filename": row["filename"],
+            "status": row["status"],
+            "removed_files": removed_files,
+            "reclaimed_bytes": reclaimed_bytes,
+        }
+
+    def list_orphan_upload_files(self) -> list[dict]:
+        active_files = self._active_upload_files()
         root = self.upload_dir.resolve()
         db_resolved = self.database_path.resolve()
-        if root.is_dir():
-            for entry in list(root.rglob("*")):
-                if not entry.is_file():
-                    continue
-                try:
-                    resolved = entry.resolve()
-                except OSError:
-                    continue
+        if not root.is_dir():
+            return []
+        entries: list[tuple[float, dict]] = []
+        for entry in root.rglob("*"):
+            if not entry.is_file():
+                continue
+            try:
+                resolved = entry.resolve()
                 if root not in resolved.parents or resolved == db_resolved:
                     continue
                 if resolved in active_files:
                     continue
-                removed_files += 1
-                reclaimed_bytes += entry.stat().st_size
-                entry.unlink()
+                stat = resolved.stat()
+            except OSError:
+                continue
+            modified_at = datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc).isoformat()
+            entries.append(
+                (
+                    stat.st_mtime,
+                    {
+                        "path": str(resolved),
+                        "relative_path": str(resolved.relative_to(root)),
+                        "size_bytes": stat.st_size,
+                        "modified_at": modified_at,
+                    },
+                )
+            )
+        entries.sort(key=lambda pair: (pair[0], pair[1]["relative_path"]))
+        return [item for _, item in entries]
+
+    def delete_orphan_upload_files(
+        self,
+        paths: list[Path | str] | None = None,
+        actor: str = "housekeeper",
+        reason: str = "",
+    ) -> dict:
+        active_files = self._active_upload_files()
+        root = self.upload_dir.resolve()
+        db_resolved = self.database_path.resolve()
+        candidates: list[Path] = []
+        if paths is None:
+            for item in self.list_orphan_upload_files():
+                candidates.append(Path(item["path"]))
+        else:
+            for raw in paths:
+                try:
+                    candidates.append(Path(raw).resolve())
+                except OSError:
+                    continue
+
+        removed_files = 0
+        reclaimed_bytes = 0
+        removed_paths: list[str] = []
+        seen: set[Path] = set()
+        for resolved in candidates:
+            if resolved in seen:
+                continue
+            seen.add(resolved)
+            if root not in resolved.parents or resolved == db_resolved:
+                continue
+            if resolved in active_files or not resolved.is_file():
+                continue
+            try:
+                size = resolved.stat().st_size
+                resolved.unlink()
+            except OSError:
+                continue
+            removed_files += 1
+            reclaimed_bytes += size
+            removed_paths.append(str(resolved.relative_to(root)))
+            self._prune_empty_upload_dirs(resolved.parent)
+
+        if removed_files > 0:
+            with self._connect() as connection:
+                self._audit_locked(
+                    connection,
+                    "orphans",
+                    "housekeeper_cleaned_orphans",
+                    actor,
+                    {
+                        "removed_files": removed_files,
+                        "reclaimed_bytes": reclaimed_bytes,
+                        "reason": reason.strip(),
+                        "sample": removed_paths[:10],
+                    },
+                )
+
+        return {
+            "removed_files": removed_files,
+            "reclaimed_bytes": reclaimed_bytes,
+            "paths": removed_paths,
+        }
+
+    def vacuum_database(self) -> tuple[int, int]:
+        """VACUUM the uploads SQLite database without touching files on disk."""
+        if not self.database_path.exists():
+            return 0, 0
+        db_before = self.database_path.stat().st_size
+        vacuum_conn = sqlite3.connect(
+            self.database_path, isolation_level=None, timeout=10
+        )
+        try:
+            vacuum_conn.execute("VACUUM")
+        finally:
+            vacuum_conn.close()
+        db_after = self.database_path.stat().st_size
+        return db_before, db_after
+
+    def compact_storage(self) -> dict:
+        """Remove unreferenced upload artifacts and VACUUM the uploads database."""
+        orphan_result = self.delete_orphan_upload_files(
+            paths=None, actor="system", reason="compact_storage"
+        )
+        root = self.upload_dir.resolve()
+        if root.is_dir():
             dirs = sorted(
                 (entry for entry in root.rglob("*") if entry.is_dir()),
                 key=lambda path: len(path.parts),
@@ -1328,25 +1908,16 @@ class ManualUploadStore:
                     continue
                 if root not in resolved_dir.parents:
                     continue
-                if not any(directory.iterdir()):
-                    directory.rmdir()
+                try:
+                    if not any(directory.iterdir()):
+                        directory.rmdir()
+                except OSError:
+                    continue
 
-        db_before = (
-            self.database_path.stat().st_size if self.database_path.exists() else 0
-        )
-        vacuum_conn = sqlite3.connect(
-            self.database_path, isolation_level=None, timeout=10
-        )
-        try:
-            vacuum_conn.execute("VACUUM")
-        finally:
-            vacuum_conn.close()
-        db_after = (
-            self.database_path.stat().st_size if self.database_path.exists() else 0
-        )
+        db_before, db_after = self.vacuum_database()
         return {
-            "removed_files": removed_files,
-            "reclaimed_upload_bytes": reclaimed_bytes,
+            "removed_files": orphan_result["removed_files"],
+            "reclaimed_upload_bytes": orphan_result["reclaimed_bytes"],
             "db_bytes_before": db_before,
             "db_bytes_after": db_after,
         }

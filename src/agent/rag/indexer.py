@@ -42,9 +42,10 @@ def load_or_build_index(encoder):
         for chunk in chunks
     ]
 
-    print(f"Embedding {len(texts)} chunks...")
-    embeddings = encoder.encode(texts, show_progress_bar=True).tolist()
-    collection.add(documents=texts, embeddings=embeddings, ids=ids, metadatas=metadatas)
+    if texts:
+        print(f"Embedding {len(texts)} chunks...")
+        embeddings = encoder.encode(texts, show_progress_bar=True).tolist()
+        collection.add(documents=texts, embeddings=embeddings, ids=ids, metadatas=metadatas)
 
     CHUNKS_PATH.write_bytes(pickle.dumps(chunks))
     CHECKSUM_PATH.write_text(checksum)

@@ -238,6 +238,30 @@ table-aware pagination, and an original file attachment link.
 Aggregate operational questions such as "How many pending dataset uploads are
 there?" use an allowlisted SQL tool. The model cannot submit arbitrary SQL.
 
+### Housekeeper (Audit & Clean Oldest Data/Records)
+
+The built-in **Housekeeper** (`src/agent/ingestion/housekeeper.py`) lets users
+audit and safely remove the oldest approved records, pending/rejected/superseded
+imports, orphan uploads, chat history, JSONL logs, and TTS cache directly from
+the chat input (English and Vietnamese) or via HTTP endpoints:
+
+- **Audit examples:** `"Housekeeper audit"`, `"Audit oldest 5 records"`,
+  `"Kiểm tra 5 bản ghi cũ nhất"`, `"Audit orphan uploads"`, `"Check logs older than 30 days"`.
+- **Clean examples (always two-step dry-run preview + confirmation):**
+  `"Clean oldest 3 records"`, `"Delete the oldest record in png-finance-2025"`,
+  `"Xóa 2 bản ghi cũ nhất"`, `"Clean chats older than 7 days"`,
+  `"Clean logs keep latest 100"`, `"Clean orphan uploads"`, `"Compact storage"`.
+- Chat-triggered deletions **never** execute immediately: they return a preview
+  listing the exact matched items plus clickable **Confirm** / **Cancel** buttons
+  pinned to a short-lived token (`Confirm housekeeper <token>` /
+  `Xác nhận dọn dẹp <token>`). Unbounded requests (e.g., `"Clean oldest records"`
+  without a count or age filter) require choosing a safe limit first. Recently
+  active chats are automatically protected, and `data/dataset/faq/` and
+  `data/dataset/system/` are never touched.
+- **REST endpoints:** `GET /housekeeper/audit` (read-only) and
+  `POST /housekeeper/clean` (`dry_run=true` by default; refreshes ChromaDB/BM25
+  automatically when approved records are deleted).
+
 Treat local data paths as sensitive and restrict access to the machine running
 the application.
 

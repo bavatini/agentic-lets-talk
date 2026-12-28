@@ -3781,6 +3781,114 @@ class LargeOpenFileCommandTests(unittest.TestCase):
         self.assertEqual(len(rendered_text), chat_component.MAX_INLINE_TEXT_PREVIEW_CHARS)
         caption_mock.assert_called_once()
 
+    def test_open_section_directly_by_heading_renders_full_section_without_llm(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = self._make_store(root)
+
+            table_rows = "\n".join(
+                f"| Công ty liên quan {i} | Mối quan hệ số {i} |" for i in range(1, 80)
+            )
+            sec2_content = (
+                "Các bên liên quan khác với Tập đoàn bao gồm:\n\n"
+                "| Bên liên quan khác | Mối quan hệ |\n"
+                "| --- | --- |\n"
+                f"{table_rows}\n\n"
+                "**Trần Phước Thiện Hoàng**\nTổng Giám đốc"
+            )
+            staged = store.create_import(
+                "PNG_Baocaotaichinh_2025_Kiemtoan_Hopnhat.pdf",
+                b"%PDF-1.4 report",
+                self._make_doc(
+                    "10/CBTT-PNG",
+                    "CÔNG BỐ THÔNG TIN ĐỊNH KỲ BÁO CÁO TÀI CHÍNH",
+                    "png-finance-2025",
+                    [
+                        {"heading": "MỤC LỤC", "content": "Nội dung mục lục."},
+                        {
+                            "heading": "BẢN THUYẾT MINH BÁO CÁO TÀI CHÍNH HỢP NHẤT (tiếp theo)",
+                            "content": sec2_content,
+                        },
+                        {
+                            "heading": "Tổng công ty – TNHH MTV",
+                            "content": "Chi tiết về Tổng công ty – TNHH MTV.",
+                        },
+                    ],
+                ),
+                media_type="application/pdf",
+            )
+            store.review(staged["id"], "approve", "reviewer")
+            pipeline = self._make_pipeline(store)
+
+            res = pipeline._handle_large_open_command(
+                "Open BẢN THUYẾT MINH BÁO CÁO TÀI CHÍNH HỢP NHẤT (tiếp theo)"
+            )
+            self.assertIsNotNone(res)
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["fast_path"])
+            self.assertIn("Các bên liên quan khác với Tập đoàn bao gồm:", res["answer"])
+            self.assertIn("| Công ty liên quan 79 | Mối quan hệ số 79 |", res["answer"])
+            self.assertIn("Trần Phước Thiện Hoàng", res["answer"])
+            self.assertIn("Source: [PNG_Baocaotaichinh_2025_Kiemtoan_Hopnhat]", res["answer"])
+            self.assertIn("PNG_Baocaotaichinh_2025_Kiemtoan_Hopnhat", res["source_links"])
+            self.assertTrue(res["clarification_options"])
+            pipeline.gateway.complete.assert_not_called()
+
+            endash_res = pipeline._handle_large_open_command("Open Tổng công ty – TNHH MTV")
+            self.assertIsNotNone(endash_res)
+            self.assertIn("Chi tiết về Tổng công ty – TNHH MTV.", endash_res["answer"])
+            pipeline.gateway.complete.assert_not_called()
+
+    def test_open_section_heading_exact_match_wins_and_ambiguous_heading_disambiguates(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = self._make_store(root)
+
+            staged = store.create_import(
+                "Report2025.pdf",
+                b"%PDF-1.4 report",
+                self._make_doc(
+                    "RPT-2025",
+                    "Annual Report 2025",
+                    "finance",
+                    [
+                        {
+                            "heading": "Phụ lục 2: Thông tin bộ phận",
+                            "content": "Nội dung phụ lục 2 phần chính.",
+                        },
+                        {
+                            "heading": "Phụ lục 2: Thông tin bộ phận (tiếp theo)",
+                            "content": "Nội dung phụ lục 2 tiếp theo.",
+                        },
+                    ],
+                ),
+                media_type="application/pdf",
+            )
+            store.review(staged["id"], "approve", "reviewer")
+            pipeline = self._make_pipeline(store)
+
+            exact = pipeline._handle_large_open_command("Open Phụ lục 2: Thông tin bộ phận")
+            self.assertIsNotNone(exact)
+            self.assertIn("Nội dung phụ lục 2 phần chính.", exact["answer"])
+            self.assertIsNone(
+                pipeline._disambiguate_open_command("Open Phụ lục 2: Thông tin bộ phận")
+            )
+
+            disambig = pipeline._disambiguate_open_command("Open Phụ lục 2")
+            self.assertIsNotNone(disambig)
+            self.assertEqual(len(disambig["clarification_options"]), 2)
+            self.assertEqual(
+                [opt["question"] for opt in disambig["clarification_options"]],
+                [
+                    "Mở Report2025.pdf — mục 1",
+                    "Mở Report2025.pdf — mục 2",
+                ],
+            )
+            self.assertIsNone(pipeline._handle_large_open_command("Open Phụ lục 2"))
+
+            self.assertIsNone(pipeline._disambiguate_open_command("Open a support ticket"))
+            self.assertIsNone(pipeline._handle_large_open_command("Open a support ticket"))
+
 
 if __name__ == "__main__":
     unittest.main()

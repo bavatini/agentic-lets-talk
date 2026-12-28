@@ -532,6 +532,54 @@ def _render_clarification_options(options: list[dict], message_index: int) -> No
 
 
 def _render_answer(data: dict) -> None:
+    deleted_chat_ids = data.get("deleted_chat_ids") or []
+    deleted_chats = data.get("deleted_chats") or []
+    active_chat_id = st.session_state.get("current_chat_id")
+    active_deleted = bool(active_chat_id and active_chat_id in deleted_chat_ids)
+    if deleted_chats or deleted_chat_ids:
+        answer_text = str(data.get("answer") or "")
+        is_vi = "Hoàn tất" in answer_text or "Đã xóa" in answer_text
+        title = ""
+        if active_deleted:
+            for entry in deleted_chats:
+                if isinstance(entry, dict) and entry.get("id") == active_chat_id:
+                    title = str(entry.get("title") or "").strip()
+                    break
+            if not title:
+                first_user = next(
+                    (
+                        msg.get("content", "")
+                        for msg in st.session_state.get("messages", [])
+                        if msg.get("role") == "user" and msg.get("content")
+                    ),
+                    "",
+                )
+                title = " ".join(str(first_user).split())[:70]
+        elif len(deleted_chats) == 1 and isinstance(deleted_chats[0], dict):
+            title = str(deleted_chats[0].get("title") or "").strip()
+
+        if len(deleted_chats) > 1 and not active_deleted:
+            st.session_state.chat_notice = (
+                f"Đã xóa {len(deleted_chats)} cuộc trò chuyện."
+                if is_vi
+                else f"Deleted {len(deleted_chats)} conversations."
+            )
+        elif title:
+            st.session_state.chat_notice = (
+                f'Đã xóa cuộc trò chuyện "{title}".'
+                if is_vi
+                else f'Deleted conversation "{title}".'
+            )
+        else:
+            st.session_state.chat_notice = (
+                "Đã xóa cuộc trò chuyện." if is_vi else "Conversation deleted."
+            )
+
+        if active_deleted:
+            st.session_state.current_chat_id = None
+            st.session_state.messages = []
+            st.query_params.pop("chat_id", None)
+            return
     attachment = data.get("file_attachment")
     source_links = data.get("source_links") or {}
     clarification_options = data.get("clarification_options") or []
@@ -582,6 +630,7 @@ def _request_worker(
     question: str,
     category: str | None,
     specialist: str | None = None,
+    chat_id: str | None = None,
 ) -> None:
     request = request_store()[request_id]
     payload: dict[str, str | None] = {
@@ -590,6 +639,8 @@ def _request_worker(
     }
     if specialist and specialist.casefold() != DEFAULT_SPECIALIST_NAME.casefold():
         payload["specialist"] = specialist
+    if chat_id:
+        payload["chat_id"] = chat_id
     try:
         response = requests.post(
             f"{API_URL}/query",
@@ -647,6 +698,7 @@ def _ask_and_render(
     question: str,
     category: str | None = None,
     specialist: str | None = None,
+    chat_id: str | None = None,
 ) -> None:
     request_id = uuid.uuid4().hex
     request_store()[request_id] = {
@@ -660,7 +712,7 @@ def _ask_and_render(
     st.session_state.request_in_progress = True
     threading.Thread(
         target=_request_worker,
-        args=(request_id, question, category, specialist),
+        args=(request_id, question, category, specialist, chat_id),
         daemon=True,
     ).start()
     request = request_store()[request_id]
@@ -791,6 +843,7 @@ def _process_pending_question() -> None:
         question,
         category=category,
         specialist=specialist_name,
+        chat_id=st.session_state.current_chat_id,
     )
     st.rerun()
 
@@ -806,6 +859,12 @@ def render_chat() -> None:
         if is_default
         else f"Ask {active['label']}..."
     )
+    if st.session_state.get("chat_notice"):
+        notice = st.session_state.chat_notice
+        st.session_state.chat_notice = None
+        with st.bottom:
+            with st.container(key="chat_bottom_notice"):
+                st.success(notice)
     submission = st.chat_input(placeholder)
     if not submission:
         return
@@ -821,5 +880,6 @@ def render_chat() -> None:
             prompt,
             category=None,
             specialist=specialist_name,
+            chat_id=st.session_state.current_chat_id,
         )
         st.rerun()

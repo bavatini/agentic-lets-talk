@@ -250,6 +250,8 @@ the chat input (English and Vietnamese) or via HTTP endpoints:
 - **Clean examples (always two-step dry-run preview + confirmation):**
   `"Clean oldest 3 records"`, `"Delete the oldest record in png-finance-2025"`,
   `"Xóa 2 bản ghi cũ nhất"`, `"Clean chats older than 7 days"`,
+  `"Delete this conversation"` / `"Xóa cuộc trò chuyện này"`,
+  `"Delete conversation North Star"` / `"Xóa cuộc trò chuyện PNG"`,
   `"Clean logs keep latest 100"`, `"Clean orphan uploads"`, `"Compact storage"`.
 - Chat-triggered deletions **never** execute immediately: they return a preview
   listing the exact matched items plus clickable **Confirm** / **Cancel** buttons

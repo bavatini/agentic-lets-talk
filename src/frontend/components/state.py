@@ -24,6 +24,7 @@ def initialize_state() -> None:
         "pending_question": None,
         "pending_category": None,
         "chat_error": None,
+        "chat_notice": None,
         "request_in_progress": False,
         "active_request": None,
         "ui_theme": None,
@@ -56,10 +57,18 @@ def initialize_state() -> None:
                 active_specialist_id,
             )
     if st.session_state.current_chat_id:
-        st.query_params["chat_id"] = st.session_state.current_chat_id
-        st.session_state.messages = history_call(
-            chat_history.load_messages, st.session_state.current_chat_id
+        existing_chat = history_call(
+            chat_history.get_chat, st.session_state.current_chat_id
         )
+        if existing_chat is None:
+            st.session_state.current_chat_id = None
+            st.session_state.messages = []
+            st.query_params.pop("chat_id", None)
+        else:
+            st.query_params["chat_id"] = st.session_state.current_chat_id
+            st.session_state.messages = history_call(
+                chat_history.load_messages, st.session_state.current_chat_id
+            )
 
 
 def save_message(message: dict) -> None:

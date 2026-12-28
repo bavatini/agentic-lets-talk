@@ -146,6 +146,77 @@ class HousekeeperParserTests(unittest.TestCase):
         self.assertEqual(req["action"], "clean")
         self.assertEqual(req["scope"], "orphans")
 
+    def test_conversation_delete_and_vietnamese_variants(self):
+        for prompt, lang in (
+            ("Xóa cuộc trò chuyện này", "vi"),
+            ("Xóa cuộc trò truyện này", "vi"),
+            ("Xóa hội thoại này", "vi"),
+            ("Delete this conversation", "en"),
+            ("Delete this chat", "en"),
+            ("Please clear my current conversation", "en"),
+        ):
+            req = parse_housekeeper_request(prompt)
+            self.assertIsNotNone(req, f"Failed to parse: {prompt}")
+            self.assertEqual(req["action"], "clean")
+            self.assertEqual(req["scope"], "current_chat")
+            self.assertEqual(req["language"], lang)
+
+        for prompt, expected_limit in (
+            ("Xóa 2 lịch sử trò truyện cũ nhất", 2),
+            ("Xóa 2 lịch sử trò chuyện cũ nhất", 2),
+            ("Xóa cuộc trò chuyện cũ nhất", 1),
+            ("Delete oldest 2 conversations", 2),
+        ):
+            req = parse_housekeeper_request(prompt)
+            self.assertIsNotNone(req, f"Failed to parse: {prompt}")
+            self.assertEqual(req["action"], "clean")
+            self.assertEqual(req["scope"], "chats")
+            self.assertEqual(req["limit"], expected_limit)
+
+        for prompt in (
+            "What did we discuss in this conversation?",
+            "Tóm tắt cuộc trò chuyện này",
+        ):
+            self.assertIsNone(parse_housekeeper_request(prompt), f"False positive: {prompt}")
+
+    def test_delete_conversation_by_title_parser(self):
+        cases = [
+            ("Delete conversation North Star", "en", "North Star", False),
+            ("Delete chat about login", "en", "login", False),
+            ("Delete all conversations PNG", "en", "PNG", True),
+            ("Xóa cuộc trò chuyện PNG", "vi", "PNG", False),
+            ("Xóa cuộc trò chuyện về báo cáo tài chính", "vi", "báo cáo tài chính", False),
+            ('Xóa hội thoại "North Star"', "vi", "North Star", False),
+            ("Xóa tất cả cuộc trò chuyện PNG", "vi", "PNG", True),
+        ]
+        for prompt, lang, query, match_all in cases:
+            req = parse_housekeeper_request(prompt)
+            self.assertIsNotNone(req, f"Failed to parse: {prompt}")
+            self.assertEqual(req["action"], "clean")
+            self.assertEqual(req["scope"], "chat_by_title")
+            self.assertEqual(req["language"], lang)
+            self.assertEqual(req["title_query"], query)
+            self.assertEqual(req["match_all"], match_all)
+
+        req_id_en = parse_housekeeper_request("Delete conversation id:abc12345-def6")
+        self.assertEqual(req_id_en["scope"], "chat_by_id")
+        self.assertEqual(req_id_en["chat_id"], "abc12345-def6")
+        req_id_vi = parse_housekeeper_request("Xóa cuộc trò chuyện id:abc12345-def6")
+        self.assertEqual(req_id_vi["scope"], "chat_by_id")
+        self.assertEqual(req_id_vi["chat_id"], "abc12345-def6")
+
+        # Ensure oldest/age/current/question forms do NOT mis-parse as chat_by_title
+        for prompt, expected_scope in (
+            ("Delete oldest 2 conversations", "chats"),
+            ("Xóa 2 lịch sử trò truyện cũ nhất", "chats"),
+            ("Xóa cuộc trò chuyện này", "current_chat"),
+            ("Delete chats older than 7 days", "chats"),
+        ):
+            req = parse_housekeeper_request(prompt)
+            self.assertIsNotNone(req)
+            self.assertEqual(req["scope"], expected_scope)
+        self.assertIsNone(parse_housekeeper_request("What is this conversation about?"))
+
     def test_ignores_normal_and_financial_audit_questions(self):
         for prompt in (
             "What did the audit report say about PNG?",
@@ -433,8 +504,135 @@ class HousekeeperExecutionTests(unittest.TestCase):
         self.assertFalse(resp["ok"])
         self.assertEqual(len(self.store.list_approved_records_ordered()), 1)
 
+    def test_delete_current_conversation_and_oldest_other_chats(self):
+        with patch.object(chat_history, "DATABASE_PATH", self.chat_db):
+            chat_history.initialize()
+            c1 = chat_history.create_chat(
+                [{"role": "user", "content": "Oldest chat"}, {"role": "assistant", "content": "A1"}]
+            )
+            c2 = chat_history.create_chat(
+                [{"role": "user", "content": "Second oldest chat"}, {"role": "assistant", "content": "A2"}]
+            )
+            active_id = chat_history.create_chat(
+                [{"role": "user", "content": "Current active chat"}]
+            )
+        t1 = (datetime.now(timezone.utc) - timedelta(days=5)).isoformat()
+        t2 = (datetime.now(timezone.utc) - timedelta(days=3)).isoformat()
+        with closing(sqlite3.connect(self.chat_db)) as conn, conn:
+            conn.execute("UPDATE chats SET created_at = ?, updated_at = ? WHERE id = ?", (t1, t1, c1))
+            conn.execute("UPDATE chats SET created_at = ?, updated_at = ? WHERE id = ?", (t2, t2, c2))
+
+        # Unbounded chat clean returns chat-specific options (not record options)
+        unbounded = self.housekeeper.handle_query("Xóa lịch sử trò chuyện", active_chat_id=active_id)
+        self.assertTrue(any("cuộc trò chuyện" in opt["label"] for opt in unbounded["clarification_options"]))
+
+        # Delete 2 oldest other chats (spelling variant "trò truyện") keeps active_id safe
+        preview_old = self.housekeeper.handle_query(
+            "Xóa 2 lịch sử trò truyện cũ nhất", active_chat_id=active_id
+        )
+        self.assertIn("Xem trước dọn dẹp", preview_old["answer"])
+        self.assertEqual(len(preview_old["clarification_options"]), 2)
+        confirm_old = preview_old["clarification_options"][0]["question"]
+        done_old = self.housekeeper.handle_query(confirm_old, active_chat_id=active_id)
+        self.assertTrue(done_old["ok"])
+        self.assertEqual(set(done_old["deleted_chat_ids"]), {c1, c2})
+        self.assertEqual(
+            [c["id"] for c in chat_history.list_chats_oldest(database_path=self.chat_db)],
+            [active_id],
+        )
+
+        # Delete current active conversation via preview + confirm
+        preview_cur = self.housekeeper.handle_query(
+            "Xóa cuộc trò chuyện này", active_chat_id=active_id
+        )
+        self.assertIn("Xem trước xóa cuộc trò chuyện", preview_cur["answer"])
+        self.assertEqual(len(preview_cur["clarification_options"]), 2)
+        confirm_cur = preview_cur["clarification_options"][0]["question"]
+        done_cur = self.housekeeper.handle_query(confirm_cur, active_chat_id=active_id)
+        self.assertTrue(done_cur["ok"])
+        self.assertEqual(done_cur["deleted_chat_ids"], [active_id])
+        self.assertEqual(
+            done_cur["deleted_chats"],
+            [{"id": active_id, "title": "Current active chat"}],
+        )
+        self.assertEqual(chat_history.list_chats_oldest(database_path=self.chat_db), [])
+        with closing(sqlite3.connect(self.chat_db)) as conn:
+            msg_count = conn.execute(
+                "SELECT COUNT(*) FROM messages WHERE chat_id = ?", (active_id,)
+            ).fetchone()[0]
+        self.assertEqual(msg_count, 0)
+
+        # Missing active_chat_id handled gracefully
+        missing = self.housekeeper.handle_query("Delete this conversation", active_chat_id=None)
+        self.assertFalse(missing["ok"])
+
+    def test_delete_conversation_by_partial_title_disambiguation_and_folding(self):
+        with patch.object(chat_history, "DATABASE_PATH", self.chat_db):
+            chat_history.initialize()
+            c_ns = chat_history.create_chat(
+                [{"role": "user", "content": "Tell me details of North Star Group"}]
+            )
+            c_png1 = chat_history.create_chat(
+                [{"role": "user", "content": "Tổng hợp báo cáo tài chính công ty PNG"}]
+            )
+            c_png2 = chat_history.create_chat(
+                [{"role": "user", "content": "Phân tích bảng số liệu PNG 2025"}]
+            )
+
+        # Single match with space-collapsed query
+        preview_ns = self.housekeeper.handle_query("Delete conversation northstar")
+        self.assertTrue(preview_ns["ok"])
+        self.assertIn("Delete Conversation Preview", preview_ns["answer"])
+        self.assertEqual(len(preview_ns["clarification_options"]), 2)
+        done_ns = self.housekeeper.handle_query(preview_ns["clarification_options"][0]["question"])
+        self.assertTrue(done_ns["ok"])
+        self.assertEqual(
+            done_ns["deleted_chats"],
+            [{"id": c_ns, "title": "Tell me details of North Star Group"}],
+        )
+
+        # Vietnamese diacritic-insensitive single match
+        preview_bc = self.housekeeper.handle_query("Xóa cuộc trò chuyện bao cao")
+        self.assertTrue(preview_bc["ok"])
+        self.assertIn("Tổng hợp báo cáo tài chính", preview_bc["answer"])
+
+        # Multiple matches -> disambiguation options (id:<chat_id> + delete all)
+        disambig = self.housekeeper.handle_query("Xóa cuộc trò chuyện PNG")
+        self.assertTrue(disambig["ok"])
+        self.assertIn("Tìm thấy **2**", disambig["answer"])
+        self.assertEqual(len(disambig["clarification_options"]), 3)
+        pick_q = disambig["clarification_options"][0]["question"]
+        self.assertIn("id:", pick_q)
+        delete_all_q = disambig["clarification_options"][-1]["question"]
+        self.assertIn("Xóa tất cả cuộc trò chuyện", delete_all_q)
+
+        # Picking one disambiguation option opens preview -> confirm deletes only that one
+        one_preview = self.housekeeper.handle_query(pick_q)
+        self.assertIn("Xem trước xóa cuộc trò chuyện", one_preview["answer"])
+        one_done = self.housekeeper.handle_query(one_preview["clarification_options"][0]["question"])
+        self.assertTrue(one_done["ok"])
+        self.assertEqual(len(one_done["deleted_chat_ids"]), 1)
+        remaining = chat_history.list_chats_oldest(database_path=self.chat_db)
+        self.assertEqual(len(remaining), 1)
+        self.assertIn(remaining[0]["id"], {c_png1, c_png2})
+
+        # Delete all remaining matching conversations
+        all_preview = self.housekeeper.handle_query("Xóa tất cả cuộc trò chuyện PNG")
+        self.assertIn("Xem trước xóa cuộc trò chuyện", all_preview["answer"])
+        all_done = self.housekeeper.handle_query(all_preview["clarification_options"][0]["question"])
+        self.assertTrue(all_done["ok"])
+        self.assertEqual(chat_history.list_chats_oldest(database_path=self.chat_db), [])
+
+        # Zero matches returns helpful message + audit button
+        none_resp = self.housekeeper.handle_query("Delete conversation nonexistent-xyz")
+        self.assertFalse(none_resp["ok"])
+        self.assertEqual(len(none_resp["clarification_options"]), 1)
+
     def test_pipeline_query_routes_to_housekeeper_and_refreshes(self):
         self._create_and_approve("pipe_old.pdf", "P-1", "finance", "2026-01-01T00:00:00+00:00")
+        with patch.object(chat_history, "DATABASE_PATH", self.chat_db):
+            chat_history.initialize()
+            active_id = chat_history.create_chat([{"role": "user", "content": "Hello"}])
         pipeline = object.__new__(RAGPipeline)
         pipeline.dataset_sql = Mock()
         pipeline.dataset_sql.answer.return_value = None
@@ -453,6 +651,15 @@ class HousekeeperExecutionTests(unittest.TestCase):
             done = pipeline.query(confirm_q)
             self.assertTrue(done["ok"])
             self.assertEqual(self.knowledge_refreshed, 1)
+
+            chat_preview = pipeline.query("Xóa cuộc trò chuyện này", chat_id=active_id)
+            self.assertTrue(chat_preview["fast_path"])
+            self.assertEqual(chat_preview["sources"], ["housekeeper"])
+            chat_done = pipeline.query(
+                chat_preview["clarification_options"][0]["question"], chat_id=active_id
+            )
+            self.assertTrue(chat_done["ok"])
+            self.assertEqual(chat_done["deleted_chat_ids"], [active_id])
 
 
 if __name__ == "__main__":

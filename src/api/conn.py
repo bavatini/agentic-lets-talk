@@ -100,6 +100,7 @@ class QueryRequest(BaseModel):
     question: str = Field(..., min_length=1, max_length=500, description="User question")
     category: Optional[str] = None
     specialist: Optional[str] = Field(default=None, max_length=120)
+    chat_id: Optional[str] = Field(default=None, max_length=120)
 
 class QueryResponse(BaseModel):
     answer:     str
@@ -110,6 +111,8 @@ class QueryResponse(BaseModel):
     file_attachment: Optional[dict] = None
     source_links: dict[str, dict] = Field(default_factory=dict)
     clarification_options: list[dict] = Field(default_factory=list)
+    deleted_chat_ids: list[str] = Field(default_factory=list)
+    deleted_chats: list[dict] = Field(default_factory=list)
 
 
 class ImportReviewRequest(BaseModel):
@@ -232,7 +235,10 @@ def query(req: QueryRequest):
 
     try:
         result = engine.query(
-            req.question, category=req.category, specialist=req.specialist
+            req.question,
+            category=req.category,
+            specialist=req.specialist,
+            chat_id=req.chat_id,
         )
     except APIConnectionError as e:
         issue_logger.error("LLM API connection failed: %s", type(e).__name__)

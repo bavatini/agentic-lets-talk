@@ -14,7 +14,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
-from src.agent.ingestion.store import ManualUploadStore
+from src.agent.ingestion.store import ManualUploadStore, _fold_vietnamese
 from src.agent.issue_logging import get_issue_logger
 from src.agent.settings import DATA_DIR
 from src.api import chat_history
@@ -67,6 +67,61 @@ _CANCEL_VI_RE = re.compile(
     r"^(?:hủy|huỷ)\s+(?:dọn\s+dẹp|housekeeper)\s+([a-f0-9]{6,16})$",
     re.IGNORECASE,
 )
+_CURRENT_CHAT_DELETE_EN_RE = re.compile(
+    r"^(?:(?:please|can\s+you|could\s+you)\s+)*"
+    r"(?:delete|remove|clean(?:\s+up)?|clear|purge)\s+"
+    r"(?:this|the\s+current|current|my\s+current)\s+"
+    r"(?:conversation|chat|thread|dialog|chat\s+history)$",
+    re.IGNORECASE,
+)
+_CURRENT_CHAT_DELETE_VI_RE = re.compile(
+    r"^(?:(?:hãy|vui\s+lòng|làm\s+ơn|giúp\s+tôi)\s+)*"
+    r"(?:xóa|xoá|dọn(?:\s+dẹp)?|làm\s+sạch)\s+"
+    r"(?:cuộc\s+trò\s+chuyện|cuộc\s+trò\s+truyện|trò\s+chuyện|trò\s+truyện|"
+    r"cuộc\s+hội\s+thoại|hội\s+thoại|đoạn\s+chat|"
+    r"lịch\s+sử\s+trò\s+chuyện|lịch\s+sử\s+trò\s+truyện|lịch\s+sử\s+chat)\s+"
+    r"(?:này|hiện\s+tại)$",
+    re.IGNORECASE,
+)
+_CHAT_BY_ID_EN_RE = re.compile(
+    r"^(?:(?:please|can\s+you|could\s+you)\s+)*"
+    r"(?:delete|remove|clean(?:\s+up)?|clear|purge)\s+"
+    r"(?:the\s+)?(?:conversation|chat)\s+id:([a-z0-9-]{6,64})$",
+    re.IGNORECASE,
+)
+_CHAT_BY_ID_VI_RE = re.compile(
+    r"^(?:(?:hãy|vui\s+lòng|làm\s+ơn|giúp\s+tôi)\s+)*"
+    r"(?:xóa|xoá|dọn(?:\s+dẹp)?|làm\s+sạch)\s+"
+    r"(?:cuộc\s+trò\s+(?:chuyện|truyện)|trò\s+(?:chuyện|truyện)|"
+    r"cuộc\s+hội\s+thoại|hội\s+thoại|đoạn\s+chat)\s+id:([a-z0-9-]{6,64})$",
+    re.IGNORECASE,
+)
+_CHAT_BY_TITLE_EN_RE = re.compile(
+    r"^(?:(?:please|can\s+you|could\s+you)\s+)*"
+    r"(?:delete|remove|clean(?:\s+up)?|clear|purge)\s+"
+    r"(?:(?P<all>all)\s+)?(?:the\s+)?(?P<noun>conversations?|chats?|chat\s+history)"
+    r"(?:\s+(?:about|titled|named|called|with\s+title|matching|containing|with)\b|\s*[:—–-]\s*|\s+)"
+    r"(?P<title>.+)$",
+    re.IGNORECASE,
+)
+_CHAT_BY_TITLE_VI_RE = re.compile(
+    r"^(?:(?:hãy|vui\s+lòng|làm\s+ơn|giúp\s+tôi)\s+)*"
+    r"(?:xóa|xoá|dọn(?:\s+dẹp)?|làm\s+sạch)\s+"
+    r"(?:(?P<all>tất\s+cả|toàn\s+bộ)\s+)?(?:các\s+|những\s+)?"
+    r"(?P<noun>cuộc\s+trò\s+(?:chuyện|truyện)|trò\s+(?:chuyện|truyện)|"
+    r"cuộc\s+hội\s+thoại|hội\s+thoại|đoạn\s+chat|"
+    r"lịch\s+sử\s+trò\s+(?:chuyện|truyện)|lịch\s+sử\s+chat)"
+    r"(?:\s+(?:về|có\s+tiêu\s+đề|tiêu\s+đề|có\s+tên|tên|chứa|có\s+chứa)\b|\s*[:—–-]\s*|\s+)"
+    r"(?P<title>.+)$",
+    re.IGNORECASE,
+)
+_TITLE_RESERVED_RE = re.compile(
+    r"^(?:this|the\s+current|current|my\s+current|all|này|hiện\s+tại|tất\s+cả|toàn\s+bộ)$"
+    r"|\b(?:oldest|earliest|older\s+than|keep\s+(?:the\s+)?(?:latest|newest|last))\b"
+    r"|(?:cũ\s+nhất|cũ\s+hơn|giữ\s+lại|trước\s+\d{4}-\d{2}-\d{2}|\bbefore\s+\d{4}-\d{2}-\d{2}\b)"
+    r"|^\d+\s*(?:oldest|earliest|cũ\s+nhất)",
+    re.IGNORECASE,
+)
 
 _QUESTION_GUARD_RE = re.compile(
     r"^(?:"
@@ -113,7 +168,8 @@ _OP_TARGET_SIGNAL_RE = re.compile(
     r"superseded\s+(?:imports?|uploads?)|tts\s+cache|audio\s+cache|query\s+logs?|"
     r"review\s+queue|audit\s+logs?|chat\s+history|storage|database)\b"
     r"|(?:bộ\s+nhớ\s+đệm\s+tts|bộ\s+nhớ\s+đệm|tệp\s+mồ\s+côi|file\s+mồ\s+côi|"
-    r"lịch\s+sử\s+trò\s+chuyện|nhật\s+ký|bộ\s+lưu\s+trữ|cơ\s+sở\s+dữ\s+liệu)",
+    r"lịch\s+sử\s+trò\s+(?:chuyện|truyện)|lịch\s+sử\s+chat|cuộc\s+trò\s+(?:chuyện|truyện)|"
+    r"cuộc\s+hội\s+thoại|hội\s+thoại|đoạn\s+chat|nhật\s+ký|bộ\s+lưu\s+trữ|cơ\s+sở\s+dữ\s+liệu)",
     re.IGNORECASE,
 )
 
@@ -141,12 +197,16 @@ _LIMIT_PATTERNS = (
     re.compile(r"\b(?:oldest|earliest)\s+(\d+)\b", re.IGNORECASE),
     re.compile(
         r"\b(?:clean\s+up|cleanup|clean|purge|prune|delete|remove|audit|list|show)\s+(\d+)\s+"
-        r"(?:oldest|earliest|records?|documents?|files?|imports?|uploads?|orphans?|chats?|conversations?|logs?|entries|items?|cache)\b",
+        r"(?:oldest|earliest|records?|documents?|files?|imports?|uploads?|orphans?|chats?|conversations?|chat\s+history|logs?|entries|items?|cache)\b",
         re.IGNORECASE,
     ),
     re.compile(
         r"(?:xóa|xoá|dọn\s+dẹp|dọn|làm\s+sạch|kiểm\s+tra|rà\s+soát|thống\s+kê)?\s*(\d+)\s+"
-        r"(?:bản\s+ghi|tài\s+liệu|tệp|file|bản\s+nhập|cuộc\s+trò\s+chuyện|trò\s+chuyện|mục|nhật\s+ký|tệp\s+mồ\s+côi)\s+cũ\s+nhất",
+        r"(?:bản\s+ghi|tài\s+liệu|tệp|file|bản\s+nhập|"
+        r"lịch\s+sử\s+trò\s+(?:chuyện|truyện)|lịch\s+sử\s+chat|"
+        r"cuộc\s+trò\s+(?:chuyện|truyện)|trò\s+(?:chuyện|truyện)|"
+        r"cuộc\s+hội\s+thoại|hội\s+thoại|đoạn\s+chat|"
+        r"mục|nhật\s+ký|tệp\s+mồ\s+côi)\s+cũ\s+nhất",
         re.IGNORECASE,
     ),
     re.compile(
@@ -157,12 +217,17 @@ _LIMIT_PATTERNS = (
 
 _PLURAL_NOUN_RE = re.compile(
     r"\b(?:records|documents|files|imports|uploads|orphans|chats|conversations|logs|entries|items)\b"
-    r"|(?:các|những)\s+(?:bản\s+ghi|tài\s+liệu|tệp|file|bản\s+nhập|cuộc\s+trò\s+chuyện|trò\s+chuyện|mục|nhật\s+ký)",
+    r"|(?:các|những)\s+(?:bản\s+ghi|tài\s+liệu|tệp|file|bản\s+nhập|"
+    r"cuộc\s+trò\s+(?:chuyện|truyện)|trò\s+(?:chuyện|truyện)|"
+    r"cuộc\s+hội\s+thoại|hội\s+thoại|đoạn\s+chat|mục|nhật\s+ký)",
     re.IGNORECASE,
 )
 _SINGULAR_NOUN_RE = re.compile(
     r"\b(?:record|document|file|import|upload|orphan|chat|conversation|log\s+entry|entry|item)\b"
-    r"|(?:bản\s+ghi|tài\s+liệu|tệp|file|bản\s+nhập|cuộc\s+trò\s+chuyện|mục)\s+cũ\s+nhất",
+    r"|(?:bản\s+ghi|tài\s+liệu|tệp|file|bản\s+nhập|"
+    r"lịch\s+sử\s+trò\s+(?:chuyện|truyện)|lịch\s+sử\s+chat|"
+    r"cuộc\s+trò\s+(?:chuyện|truyện)|trò\s+(?:chuyện|truyện)|"
+    r"cuộc\s+hội\s+thoại|hội\s+thoại|đoạn\s+chat|mục)\s+cũ\s+nhất",
     re.IGNORECASE,
 )
 
@@ -273,6 +338,14 @@ _CATEGORY_STOPWORDS = frozenset(
         "ký",
         "trò",
         "chuyện",
+        "truyện",
+        "cuộc",
+        "hội",
+        "thoại",
+        "đoạn",
+        "này",
+        "hiện",
+        "tại",
         "tệp",
         "mồ",
         "côi",
@@ -341,7 +414,10 @@ def _detect_scope(text: str) -> str:
     ):
         return "logs"
     if re.search(
-        r"\b(?:chat\s+history|chats?|conversations?)\b|lịch\s+sử\s+trò\s+chuyện|cuộc\s+trò\s+chuyện|trò\s+chuyện",
+        r"\b(?:chat\s+history|chats?|conversations?)\b|"
+        r"lịch\s+sử\s+trò\s+(?:chuyện|truyện)|lịch\s+sử\s+chat|"
+        r"cuộc\s+trò\s+(?:chuyện|truyện)|trò\s+(?:chuyện|truyện)|"
+        r"cuộc\s+hội\s+thoại|hội\s+thoại|đoạn\s+chat",
         lowered,
     ):
         return "chats"
@@ -376,10 +452,84 @@ def parse_housekeeper_request(question: str) -> dict | None:
                 "language": lang,
             }
 
+    if _CURRENT_CHAT_DELETE_EN_RE.match(stripped_punct):
+        return {
+            "action": "clean",
+            "scope": "current_chat",
+            "limit": 1,
+            "older_than_hours": None,
+            "before": None,
+            "keep_latest": None,
+            "category": None,
+            "singular": True,
+            "language": "en",
+        }
+    if _CURRENT_CHAT_DELETE_VI_RE.match(stripped_punct):
+        return {
+            "action": "clean",
+            "scope": "current_chat",
+            "limit": 1,
+            "older_than_hours": None,
+            "before": None,
+            "keep_latest": None,
+            "category": None,
+            "singular": True,
+            "language": "vi",
+        }
+
     if _QUESTION_GUARD_RE.match(stripped_punct):
         return None
     if _VI_FINANCIAL_AUDIT_GUARD_RE.match(stripped_punct):
         return None
+
+    for id_pat, lang in ((_CHAT_BY_ID_EN_RE, "en"), (_CHAT_BY_ID_VI_RE, "vi")):
+        id_match = id_pat.match(stripped_punct)
+        if id_match:
+            return {
+                "action": "clean",
+                "scope": "chat_by_id",
+                "chat_id": id_match.group(1),
+                "limit": 1,
+                "older_than_hours": None,
+                "before": None,
+                "keep_latest": None,
+                "category": None,
+                "singular": True,
+                "language": lang,
+            }
+
+    for title_pat, lang in ((_CHAT_BY_TITLE_EN_RE, "en"), (_CHAT_BY_TITLE_VI_RE, "vi")):
+        title_match = title_pat.match(stripped_punct)
+        if not title_match:
+            continue
+        raw_title = (title_match.group("title") or "").strip().rstrip(".!?").strip()
+        if (
+            len(raw_title) >= 2
+            and (
+                (raw_title[0] == raw_title[-1] and raw_title[0] in {'"', "'"})
+                or (raw_title[0] == "“" and raw_title[-1] == "”")
+            )
+        ):
+            raw_title = raw_title[1:-1].strip()
+        if (
+            len(raw_title) >= 2
+            and not _AGE_SIGNAL_RE.search(raw_title)
+            and not _TITLE_RESERVED_RE.search(raw_title)
+        ):
+            match_all = bool(title_match.group("all"))
+            return {
+                "action": "clean",
+                "scope": "chat_by_title",
+                "title_query": raw_title,
+                "match_all": match_all,
+                "limit": None,
+                "older_than_hours": None,
+                "before": None,
+                "keep_latest": None,
+                "category": None,
+                "singular": not match_all,
+                "language": lang,
+            }
 
     has_housekeeper_word = bool(_HOUSEKEEPER_WORD_RE.search(stripped_punct))
     has_imperative = bool(_IMPERATIVE_PREFIX_RE.match(stripped_punct))
@@ -544,6 +694,31 @@ def _line_hash(raw_line: str) -> str:
     return hashlib.sha256(raw_line.encode("utf-8")).hexdigest()
 
 
+def _normalize_title_text(value: str) -> str:
+    folded = unicodedata.normalize("NFC", value or "").casefold()
+    cleaned = re.sub(r"[^\w]+", " ", folded).replace("_", " ")
+    return re.sub(r"\s+", " ", cleaned).strip()
+
+
+def _normalize_title_folded(value: str) -> str:
+    return _normalize_title_text(_fold_vietnamese(value))
+
+
+def _build_chat_candidate(chat: dict) -> dict:
+    msg_count = max(0, int(chat.get("message_count") or 0))
+    chat_title = (chat.get("title") or chat["id"]).strip()
+    return {
+        "scope": "chats",
+        "chat_id": chat["id"],
+        "title": chat_title,
+        "label": _truncate(chat_title, 60),
+        "category": "",
+        "timestamp": chat.get("updated_at") or chat.get("created_at") or "",
+        "size_bytes": msg_count * 256,
+        "message_count": msg_count,
+    }
+
+
 class Housekeeper:
     """Audit and safely remove oldest local records, imports, orphans, chats, logs, and cache."""
 
@@ -584,6 +759,59 @@ class Housekeeper:
         self.confirmation_ttl_seconds = max(30, int(confirmation_ttl_seconds))
         self._lock = threading.Lock()
         self._pending_plans: dict[str, dict] = {}
+
+    def find_chats_by_title(self, query: str) -> list[dict]:
+        cleaned = re.sub(r"\s+", " ", unicodedata.normalize("NFC", query or "").strip())
+        if len(cleaned) < 2:
+            return []
+        q_lower = cleaned.casefold()
+        q_norm = _normalize_title_text(cleaned)
+        q_folded = _normalize_title_folded(cleaned)
+        q_compact = q_folded.replace(" ", "")
+        q_tokens = q_norm.split()
+        q_folded_tokens = q_folded.split()
+        if not q_norm and not q_compact:
+            return []
+
+        chats = chat_history.list_chats_oldest(database_path=self.chat_db_path)
+        scored: list[tuple[tuple[float, float], dict]] = []
+        for chat in chats:
+            title = str(chat.get("title") or "").strip()
+            if not title:
+                continue
+            t_lower = unicodedata.normalize("NFC", title).casefold()
+            t_norm = _normalize_title_text(title)
+            t_folded = _normalize_title_folded(title)
+            t_compact = t_folded.replace(" ", "")
+            t_tokens = set(t_norm.split())
+            t_folded_tokens = set(t_folded.split())
+
+            tier: float | None = None
+            if t_lower == q_lower:
+                tier = 0.0
+            elif (q_norm and t_norm == q_norm) or (q_folded and t_folded == q_folded):
+                tier = 1.0
+            elif q_lower in t_lower or (q_norm and q_norm in t_norm):
+                tier = 2.0
+            elif (q_folded and q_folded in t_folded) or (q_compact and q_compact in t_compact):
+                tier = 2.5
+            elif (q_tokens and all(tok in t_tokens for tok in q_tokens)) or (
+                q_folded_tokens and all(tok in t_folded_tokens for tok in q_folded_tokens)
+            ):
+                tier = 3.0
+
+            if tier is not None:
+                dt = _parse_iso_dt(chat.get("updated_at") or chat.get("created_at"))
+                sort_ts = -(dt.timestamp() if dt is not None else 0.0)
+                scored.append(((tier, sort_ts), chat))
+
+        if not scored:
+            return []
+        scored.sort(key=lambda entry: entry[0])
+        if scored[0][0][0] <= 1.0:
+            exact_tier = scored[0][0][0]
+            return [chat for (tier, _), chat in scored if tier <= 1.0 and tier == exact_tier]
+        return [chat for _, chat in scored]
 
     def _compute_cutoff(
         self,
@@ -690,6 +918,7 @@ class Housekeeper:
         category: str | None = None,
         now_dt: datetime | None = None,
         protect_recent_chat_seconds: int = 60,
+        exclude_chat_ids: set[str] | None = None,
     ) -> tuple[dict[str, list[dict]], int]:
         ref_now = now_dt or datetime.now(timezone.utc)
         grouped: dict[str, list[dict]] = {}
@@ -777,9 +1006,13 @@ class Housekeeper:
         grouped["orphans"] = orphans
 
         protect_cutoff = ref_now - timedelta(seconds=max(0, protect_recent_chat_seconds))
+        excluded_ids = exclude_chat_ids or set()
         chats = []
         skipped_active_chats = 0
         for chat in chat_history.list_chats_oldest(database_path=self.chat_db_path):
+            if chat["id"] in excluded_ids:
+                skipped_active_chats += 1
+                continue
             dt = _parse_iso_dt(chat.get("updated_at") or chat.get("created_at"))
             if dt is not None and protect_recent_chat_seconds > 0 and dt >= protect_cutoff:
                 skipped_active_chats += 1
@@ -831,6 +1064,7 @@ class Housekeeper:
         before: str | None = None,
         keep_latest: int | None = None,
         protect_recent_chat_seconds: int = 60,
+        exclude_chat_ids: set[str] | None = None,
         now: datetime | None = None,
     ) -> dict:
         if scope not in ALLOWED_SCOPES:
@@ -847,6 +1081,7 @@ class Housekeeper:
             category=eff_category,
             now_dt=ref_now,
             protect_recent_chat_seconds=protect_recent_chat_seconds,
+            exclude_chat_ids=exclude_chat_ids,
         )
 
         totals = {
@@ -994,6 +1229,8 @@ class Housekeeper:
     ) -> dict:
         deleted_by_scope: Counter[str] = Counter()
         deleted_items: list[dict] = []
+        deleted_chat_ids: list[str] = []
+        deleted_chats: list[dict] = []
         reclaimed_bytes = 0
         knowledge_changed = False
 
@@ -1058,10 +1295,21 @@ class Housekeeper:
             )
             if removed_chats > 0:
                 deleted_by_scope["chats"] += removed_chats
+                deleted_chat_ids.extend(dict.fromkeys(chat_ids))
+                seen_chat_ids: set[str] = set()
                 reclaimed_bytes += sum(
                     int(item.get("size_bytes") or 0) for item in chat_items
                 )
                 for item in chat_items:
+                    cid = item.get("chat_id")
+                    if cid and cid not in seen_chat_ids:
+                        seen_chat_ids.add(cid)
+                        deleted_chats.append(
+                            {
+                                "id": cid,
+                                "title": str(item.get("title") or item.get("label") or "").strip(),
+                            }
+                        )
                     deleted_items.append({"scope": "chats", "label": item.get("label", "")})
 
         if log_items:
@@ -1111,6 +1359,8 @@ class Housekeeper:
             "executed": True,
             "deleted_count": sum(deleted_by_scope.values()),
             "deleted_by_scope": dict(deleted_by_scope),
+            "deleted_chat_ids": deleted_chat_ids,
+            "deleted_chats": deleted_chats,
             "reclaimed_bytes": reclaimed_bytes,
             "db_reclaimed_bytes": db_reclaimed_bytes,
             "knowledge_refreshed": knowledge_refreshed,
@@ -1131,6 +1381,7 @@ class Housekeeper:
         reason: str = "",
         compact: bool = True,
         protect_recent_chat_seconds: int = 60,
+        exclude_chat_ids: set[str] | None = None,
         now: datetime | None = None,
     ) -> dict:
         report = self.audit(
@@ -1141,6 +1392,7 @@ class Housekeeper:
             before=before,
             keep_latest=keep_latest,
             protect_recent_chat_seconds=protect_recent_chat_seconds,
+            exclude_chat_ids=exclude_chat_ids,
             now=now,
         )
         if dry_run:
@@ -1150,6 +1402,8 @@ class Housekeeper:
                 "executed": False,
                 "deleted_count": 0,
                 "deleted_by_scope": {},
+                "deleted_chat_ids": [],
+                "deleted_chats": [],
                 "reclaimed_bytes": 0,
                 "db_reclaimed_bytes": 0,
                 "knowledge_refreshed": False,
@@ -1286,12 +1540,16 @@ class Housekeeper:
         answer: str,
         options: list[dict] | None = None,
         ok: bool = True,
+        deleted_chat_ids: list[str] | None = None,
+        deleted_chats: list[dict] | None = None,
     ) -> dict:
         return {
             "answer": answer,
             "sources": ["housekeeper"],
             "source_links": {},
             "clarification_options": (options or [])[:6],
+            "deleted_chat_ids": list(deleted_chat_ids or []),
+            "deleted_chats": list(deleted_chats or []),
             "ok": ok,
             "confidence": 1.0 if ok else 0.0,
             "fast_path": True,
@@ -1301,6 +1559,7 @@ class Housekeeper:
         self,
         question: str,
         category: str | None = None,
+        active_chat_id: str | None = None,
     ) -> dict | None:
         parsed = parse_housekeeper_request(question)
         if parsed is None:
@@ -1335,12 +1594,20 @@ class Housekeeper:
             )
             lines = [
                 f"**Hoàn tất dọn dẹp (`{token}`)**" if vi else f"**Housekeeper Cleanup Complete (`{token}`)**",
-                (
+            ]
+            if result["deleted_count"] == 1 and len(result.get("deleted_chats") or []) == 1:
+                del_title = result["deleted_chats"][0].get("title") or ""
+                lines.append(
+                    f'Đã xóa cuộc trò chuyện "{del_title}".'
+                    if vi
+                    else f'Deleted conversation "{del_title}".'
+                )
+            else:
+                lines.append(
                     f"Đã xóa **{result['deleted_count']}** mục ({breakdown or '0'}), giải phóng **{_format_bytes(result['reclaimed_bytes'])}**."
                     if vi
                     else f"Removed **{result['deleted_count']}** item(s) ({breakdown or 'none'}), reclaiming **{_format_bytes(result['reclaimed_bytes'])}**."
-                ),
-            ]
+                )
             if result["db_reclaimed_bytes"] > 0:
                 lines.append(
                     f"Thu gọn cơ sở dữ liệu SQLite: giải phóng **{_format_bytes(result['db_reclaimed_bytes'])}**."
@@ -1356,7 +1623,12 @@ class Housekeeper:
             if result["warning"]:
                 lines.append(f"⚠️ {result['warning']}")
             lines.extend(["", "Source: [housekeeper]"])
-            return self._wrap_response("\n".join(lines), ok=True)
+            return self._wrap_response(
+                "\n".join(lines),
+                ok=True,
+                deleted_chat_ids=result.get("deleted_chat_ids"),
+                deleted_chats=result.get("deleted_chats"),
+            )
 
         if action == "cancel":
             token = parsed["token"]
@@ -1379,6 +1651,222 @@ class Housekeeper:
             return self._wrap_response(msg, ok=True)
 
         scope = parsed["scope"]
+        if scope in {"current_chat", "chat_by_id"}:
+            target_id = active_chat_id if scope == "current_chat" else parsed["chat_id"]
+            chat = (
+                chat_history.get_chat(target_id, database_path=self.chat_db_path)
+                if target_id
+                else None
+            )
+            if chat is None:
+                if scope == "current_chat":
+                    msg = (
+                        "Hiện không có cuộc trò chuyện đang mở nào được lưu để xóa.\n\nSource: [housekeeper]"
+                        if vi
+                        else "There is no active saved conversation to delete.\n\nSource: [housekeeper]"
+                    )
+                else:
+                    msg = (
+                        f"Không tìm thấy cuộc trò chuyện `{target_id}`.\n\nSource: [housekeeper]"
+                        if vi
+                        else f"Conversation `{target_id}` was not found.\n\nSource: [housekeeper]"
+                    )
+                return self._wrap_response(msg, ok=False)
+            candidate = _build_chat_candidate(chat)
+            token = self._store_plan(
+                [candidate],
+                scope=scope,
+                language=parsed["language"],
+                reason=question,
+                compact=True,
+            )
+            lines = [
+                (
+                    f"**Xem trước xóa cuộc trò chuyện (`{token}`) — Chưa xóa dữ liệu**"
+                    if vi
+                    else f"**Delete Conversation Preview (`{token}`) — Nothing Deleted Yet**"
+                ),
+                (
+                    f"- **Cuộc trò chuyện:** {candidate['label']}\n"
+                    f"- **Số tin nhắn:** {candidate['message_count']}\n"
+                    f"- **Cập nhật lần cuối:** {_short_ts(candidate['timestamp'])}\n\n"
+                    f"Nhấn xác nhận bên dưới để xóa vĩnh viễn cuộc trò chuyện này (hết hạn sau {self.confirmation_ttl_seconds // 60} phút)."
+                    if vi
+                    else f"- **Conversation:** {candidate['label']}\n"
+                    f"- **Messages:** {candidate['message_count']}\n"
+                    f"- **Last updated:** {_short_ts(candidate['timestamp'])}\n\n"
+                    f"Confirm below to permanently delete this conversation (plan expires in {self.confirmation_ttl_seconds // 60} min)."
+                ),
+                "",
+                "Source: [housekeeper]",
+            ]
+            options = [
+                {
+                    "label": (
+                        "Xác nhận xóa cuộc trò chuyện này"
+                        if vi
+                        else "Confirm delete this conversation"
+                    ),
+                    "question": f"Xác nhận dọn dẹp {token}" if vi else f"Confirm housekeeper {token}",
+                },
+                {
+                    "label": "Hủy bỏ" if vi else "Cancel",
+                    "question": f"Hủy dọn dẹp {token}" if vi else f"Cancel housekeeper {token}",
+                },
+            ]
+            return self._wrap_response("\n".join(lines), options=options, ok=True)
+
+        if scope == "chat_by_title":
+            title_query = parsed["title_query"]
+            match_all = bool(parsed.get("match_all"))
+            matches = self.find_chats_by_title(title_query)
+            if not matches:
+                msg = (
+                    f'Không tìm thấy cuộc trò chuyện nào khớp với "{title_query}".\n\nSource: [housekeeper]'
+                    if vi
+                    else f'No conversation matched "{title_query}".\n\nSource: [housekeeper]'
+                )
+                return self._wrap_response(
+                    msg,
+                    options=[
+                        {
+                            "label": "Kiểm tra lịch sử trò chuyện" if vi else "Audit conversations",
+                            "question": "Kiểm tra lịch sử trò chuyện" if vi else "Audit chat history",
+                        }
+                    ],
+                    ok=False,
+                )
+            if len(matches) == 1 or match_all:
+                candidates = [_build_chat_candidate(chat) for chat in matches]
+                token = self._store_plan(
+                    candidates,
+                    scope="chat_by_title",
+                    language=parsed["language"],
+                    reason=question,
+                    compact=True,
+                )
+                if len(candidates) == 1:
+                    cand = candidates[0]
+                    lines = [
+                        (
+                            f"**Xem trước xóa cuộc trò chuyện (`{token}`) — Chưa xóa dữ liệu**"
+                            if vi
+                            else f"**Delete Conversation Preview (`{token}`) — Nothing Deleted Yet**"
+                        ),
+                        (
+                            f"- **Cuộc trò chuyện:** {cand['label']}\n"
+                            f"- **Số tin nhắn:** {cand['message_count']}\n"
+                            f"- **Cập nhật lần cuối:** {_short_ts(cand['timestamp'])}\n\n"
+                            f"Nhấn xác nhận bên dưới để xóa vĩnh viễn cuộc trò chuyện này (hết hạn sau {self.confirmation_ttl_seconds // 60} phút)."
+                            if vi
+                            else f"- **Conversation:** {cand['label']}\n"
+                            f"- **Messages:** {cand['message_count']}\n"
+                            f"- **Last updated:** {_short_ts(cand['timestamp'])}\n\n"
+                            f"Confirm below to permanently delete this conversation (plan expires in {self.confirmation_ttl_seconds // 60} min)."
+                        ),
+                        "",
+                        "Source: [housekeeper]",
+                    ]
+                    confirm_label = (
+                        "Xác nhận xóa cuộc trò chuyện này"
+                        if vi
+                        else "Confirm delete this conversation"
+                    )
+                else:
+                    lines = [
+                        (
+                            f"**Xem trước xóa {len(candidates)} cuộc trò chuyện (`{token}`) — Chưa xóa dữ liệu**"
+                            if vi
+                            else f"**Delete {len(candidates)} Matching Conversations Preview (`{token}`) — Nothing Deleted Yet**"
+                        ),
+                        "| # | Cuộc trò chuyện | Tin nhắn | Cập nhật |"
+                        if vi
+                        else "| # | Conversation | Messages | Updated |",
+                        "| --- | --- | --- | --- |",
+                    ]
+                    for idx, cand in enumerate(candidates[:_MAX_DISPLAY_ITEMS], start=1):
+                        lines.append(
+                            f"| {idx} | {cand['label']} | {cand['message_count']} | {_short_ts(cand['timestamp'])} |"
+                        )
+                    if len(candidates) > _MAX_DISPLAY_ITEMS:
+                        lines.append(
+                            f"*... và {len(candidates) - _MAX_DISPLAY_ITEMS} cuộc trò chuyện khác.*"
+                            if vi
+                            else f"*... and {len(candidates) - _MAX_DISPLAY_ITEMS} more conversation(s).*"
+                        )
+                    lines.append("")
+                    lines.append(
+                        f"Nhấn xác nhận bên dưới để xóa vĩnh viễn **{len(candidates)}** cuộc trò chuyện đã liệt kê (hết hạn sau {self.confirmation_ttl_seconds // 60} phút)."
+                        if vi
+                        else f"Confirm below to permanently delete the **{len(candidates)}** listed conversation(s) (plan expires in {self.confirmation_ttl_seconds // 60} min)."
+                    )
+                    lines.extend(["", "Source: [housekeeper]"])
+                    confirm_label = (
+                        f"Xác nhận xóa {len(candidates)} cuộc trò chuyện"
+                        if vi
+                        else f"Confirm delete {len(candidates)} conversation(s)"
+                    )
+                options = [
+                    {
+                        "label": confirm_label,
+                        "question": f"Xác nhận dọn dẹp {token}" if vi else f"Confirm housekeeper {token}",
+                    },
+                    {
+                        "label": "Hủy bỏ" if vi else "Cancel",
+                        "question": f"Hủy dọn dẹp {token}" if vi else f"Cancel housekeeper {token}",
+                    },
+                ]
+                return self._wrap_response("\n".join(lines), options=options, ok=True)
+
+            # Multiple matches -> disambiguation buttons (each opens preview -> confirm)
+            lines = [
+                (
+                    f'Tìm thấy **{len(matches)}** cuộc trò chuyện khớp với "{title_query}". Bạn muốn xóa cuộc trò chuyện nào?'
+                    if vi
+                    else f'I found **{len(matches)}** conversations matching "{title_query}". Which one would you like to delete?'
+                ),
+                "| # | Cuộc trò chuyện | Tin nhắn | Cập nhật |"
+                if vi
+                else "| # | Conversation | Messages | Updated |",
+                "| --- | --- | --- | --- |",
+            ]
+            for idx, chat in enumerate(matches[:10], start=1):
+                lines.append(
+                    f"| {idx} | {_truncate(chat.get('title') or chat['id'], 52)} | "
+                    f"{int(chat.get('message_count') or 0)} | "
+                    f"{_short_ts(chat.get('updated_at') or chat.get('created_at'))} |"
+                )
+            lines.extend(["", "Source: [housekeeper]"])
+            options = []
+            for idx, chat in enumerate(matches[:5], start=1):
+                short_title = _truncate(chat.get("title") or chat["id"], 42)
+                dt = _parse_iso_dt(chat.get("updated_at") or chat.get("created_at"))
+                date_label = dt.strftime("%Y-%m-%d") if dt else ""
+                label = f"{idx}. {short_title} ({date_label})" if date_label else f"{idx}. {short_title}"
+                options.append(
+                    {
+                        "label": label,
+                        "question": (
+                            f"Xóa cuộc trò chuyện id:{chat['id']}"
+                            if vi
+                            else f"Delete conversation id:{chat['id']}"
+                        ),
+                    }
+                )
+            all_q_prefix = "Xóa tất cả cuộc trò chuyện " if vi else "Delete all conversations "
+            safe_query = title_query[: max(1, 480 - len(all_q_prefix))]
+            options.append(
+                {
+                    "label": (
+                        f"Xóa tất cả {len(matches)} cuộc trò chuyện khớp"
+                        if vi
+                        else f"Delete all {len(matches)} matching conversations"
+                    ),
+                    "question": f"{all_q_prefix}{safe_query}",
+                }
+            )
+            return self._wrap_response("\n".join(lines), options=options, ok=True)
+
         eff_category = parsed.get("category")
         if eff_category is None and category and scope in _CATEGORY_SCOPES:
             eff_category = category.strip().casefold()
@@ -1448,6 +1936,12 @@ class Housekeeper:
             )
             return self._wrap_response(msg, ok=True)
 
+        exclude_chat_ids = (
+            {active_chat_id}
+            if active_chat_id and scope in {"chats", "all"}
+            else None
+        )
+        protect_recent = 0 if exclude_chat_ids else 60
         report = self.audit(
             scope=scope,
             category=eff_category,
@@ -1455,31 +1949,65 @@ class Housekeeper:
             older_than_hours=parsed["older_than_hours"],
             before=parsed["before"],
             keep_latest=parsed["keep_latest"],
+            protect_recent_chat_seconds=protect_recent,
+            exclude_chat_ids=exclude_chat_ids,
         )
 
         if action == "audit":
             options: list[dict] = []
-            if report["totals"]["records"]["count"] > 0:
-                options.append(
-                    {
-                        "label": "Xem trước xóa 1 bản ghi cũ nhất" if vi else "Preview clean oldest 1 record",
-                        "question": "Xóa 1 bản ghi cũ nhất" if vi else "Clean oldest 1 record",
-                    }
-                )
-            if report["totals"]["orphans"]["count"] > 0:
-                options.append(
-                    {
-                        "label": "Xem trước dọn tệp mồ côi" if vi else "Preview clean orphan uploads",
-                        "question": "Dọn tệp mồ côi" if vi else "Clean orphan uploads",
-                    }
-                )
-            if report["totals"]["rejected_imports"]["count"] > 0:
-                options.append(
-                    {
-                        "label": "Xem trước dọn bản nhập bị từ chối" if vi else "Preview clean rejected imports",
-                        "question": "Dọn bản nhập bị từ chối" if vi else "Clean rejected imports",
-                    }
-                )
+            if scope == "chats":
+                if report["totals"]["chats"]["count"] > 0:
+                    options.append(
+                        {
+                            "label": (
+                                "Xem trước xóa 1 cuộc trò chuyện cũ nhất"
+                                if vi
+                                else "Preview delete oldest 1 conversation"
+                            ),
+                            "question": (
+                                "Xóa 1 cuộc trò chuyện cũ nhất"
+                                if vi
+                                else "Delete oldest 1 conversation"
+                            ),
+                        }
+                    )
+                if active_chat_id:
+                    options.append(
+                        {
+                            "label": (
+                                "Xóa cuộc trò chuyện này"
+                                if vi
+                                else "Delete this conversation"
+                            ),
+                            "question": (
+                                "Xóa cuộc trò chuyện này"
+                                if vi
+                                else "Delete this conversation"
+                            ),
+                        }
+                    )
+            else:
+                if report["totals"]["records"]["count"] > 0:
+                    options.append(
+                        {
+                            "label": "Xem trước xóa 1 bản ghi cũ nhất" if vi else "Preview clean oldest 1 record",
+                            "question": "Xóa 1 bản ghi cũ nhất" if vi else "Clean oldest 1 record",
+                        }
+                    )
+                if report["totals"]["orphans"]["count"] > 0:
+                    options.append(
+                        {
+                            "label": "Xem trước dọn tệp mồ côi" if vi else "Preview clean orphan uploads",
+                            "question": "Dọn tệp mồ côi" if vi else "Clean orphan uploads",
+                        }
+                    )
+                if report["totals"]["rejected_imports"]["count"] > 0:
+                    options.append(
+                        {
+                            "label": "Xem trước dọn bản nhập bị từ chối" if vi else "Preview clean rejected imports",
+                            "question": "Dọn bản nhập bị từ chối" if vi else "Clean rejected imports",
+                        }
+                    )
             return self._wrap_response(
                 self._format_audit_markdown(report, vi=vi),
                 options=options,
@@ -1508,24 +2036,58 @@ class Housekeeper:
                 else "\n\nTo avoid accidentally wiping everything, choose a specific count or age filter below:"
             )
             body = body.replace("\n\nSource: [housekeeper]", f"{hint}\n\nSource: [housekeeper]")
-            options = [
-                {
-                    "label": "Xóa 1 bản ghi cũ nhất" if vi else "Clean oldest 1 record",
-                    "question": "Xóa 1 bản ghi cũ nhất" if vi else "Clean oldest 1 record",
-                },
-                {
-                    "label": "Xóa 3 bản ghi cũ nhất" if vi else "Clean oldest 3 records",
-                    "question": "Xóa 3 bản ghi cũ nhất" if vi else "Clean oldest 3 records",
-                },
-                {
-                    "label": "Xóa bản ghi cũ hơn 30 ngày" if vi else "Clean records older than 30 days",
-                    "question": "Xóa bản ghi cũ hơn 30 ngày" if vi else "Clean records older than 30 days",
-                },
-                {
-                    "label": "Dọn tệp tải lên mồ côi" if vi else "Clean orphan uploads",
-                    "question": "Dọn tệp mồ côi" if vi else "Clean orphan uploads",
-                },
-            ]
+            if scope == "chats":
+                options = [
+                    {
+                        "label": "Xóa 1 cuộc trò chuyện cũ nhất" if vi else "Clean oldest 1 conversation",
+                        "question": "Xóa 1 cuộc trò chuyện cũ nhất" if vi else "Clean oldest 1 conversation",
+                    },
+                    {
+                        "label": "Xóa 3 cuộc trò chuyện cũ nhất" if vi else "Clean oldest 3 conversations",
+                        "question": "Xóa 3 cuộc trò chuyện cũ nhất" if vi else "Clean oldest 3 conversations",
+                    },
+                    {
+                        "label": "Xóa cuộc trò chuyện cũ hơn 7 ngày" if vi else "Clean conversations older than 7 days",
+                        "question": "Xóa cuộc trò chuyện cũ hơn 7 ngày" if vi else "Clean conversations older than 7 days",
+                    },
+                ]
+                if active_chat_id:
+                    options.append(
+                        {
+                            "label": "Xóa cuộc trò chuyện này" if vi else "Delete this conversation",
+                            "question": "Xóa cuộc trò chuyện này" if vi else "Delete this conversation",
+                        }
+                    )
+            elif scope == "logs":
+                options = [
+                    {
+                        "label": "Dọn nhật ký cũ hơn 30 ngày" if vi else "Clean logs older than 30 days",
+                        "question": "Dọn nhật ký cũ hơn 30 ngày" if vi else "Clean logs older than 30 days",
+                    },
+                    {
+                        "label": "Dọn nhật ký giữ lại 100 dòng mới nhất" if vi else "Clean logs keep latest 100",
+                        "question": "Dọn nhật ký giữ lại 100 dòng mới nhất" if vi else "Clean logs keep latest 100",
+                    },
+                ]
+            else:
+                options = [
+                    {
+                        "label": "Xóa 1 bản ghi cũ nhất" if vi else "Clean oldest 1 record",
+                        "question": "Xóa 1 bản ghi cũ nhất" if vi else "Clean oldest 1 record",
+                    },
+                    {
+                        "label": "Xóa 3 bản ghi cũ nhất" if vi else "Clean oldest 3 records",
+                        "question": "Xóa 3 bản ghi cũ nhất" if vi else "Clean oldest 3 records",
+                    },
+                    {
+                        "label": "Xóa bản ghi cũ hơn 30 ngày" if vi else "Clean records older than 30 days",
+                        "question": "Xóa bản ghi cũ hơn 30 ngày" if vi else "Clean records older than 30 days",
+                    },
+                    {
+                        "label": "Dọn tệp tải lên mồ côi" if vi else "Clean orphan uploads",
+                        "question": "Dọn tệp mồ côi" if vi else "Clean orphan uploads",
+                    },
+                ]
             return self._wrap_response(body, options=options, ok=True)
 
         if report["matched_count"] == 0:

@@ -476,6 +476,7 @@ class RAGPipeline:
         question: str,
         category: str | None = None,
         specialist: str | None = None,
+        chat_id: str | None = None,
     ) -> dict:
         apply_approved_policy_cases(POLICY_PROPOSALS_FILE, POLICIES_FILE)
         apply_approved_edge_cases(EDGE_CASE_PROPOSALS_FILE, EDGE_CASES_FILE)
@@ -489,7 +490,7 @@ class RAGPipeline:
         if sql_answer:
             return sql_answer
         housekeeper_answer = self.housekeeper.handle_query(
-            question, category=category
+            question, category=category, active_chat_id=chat_id
         )
         if housekeeper_answer:
             return housekeeper_answer

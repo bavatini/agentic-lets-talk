@@ -2841,6 +2841,13 @@ body[data-theme="dark"] .tts-player[data-tts-state="error"] .tts-play-btn {
     padding-bottom: 12px !important;
 }
 
+.st-key-chat_bottom_notice {
+    width: 100%;
+    max-width: 760px;
+    margin: 0 auto 4px;
+    padding: 0 4px;
+}
+
 [data-testid="stChatInput"] {
     width: 100%;
     max-width: 760px;
@@ -4061,6 +4068,19 @@ body[data-theme="dark"] [data-testid="stSidebar"] .st-key-new_chat button:hover 
         box-sizing: border-box;
         padding: 4px 8px;
         transform: translateX(-50%);
+    }
+
+    .st-key-chat_bottom_notice {
+        position: fixed;
+        right: auto;
+        bottom: calc(max(16px, env(safe-area-inset-bottom)) + 56px);
+        left: 50%;
+        width: calc(100vw - 32px);
+        max-width: none;
+        transform: translateX(-50%);
+        z-index: 101;
+        margin: 0;
+        padding: 0 4px;
     }
 
     [data-testid="stChatInput"] textarea {

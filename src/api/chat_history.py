@@ -116,6 +116,36 @@ def list_chats(specialist_id: str | None = None):
         ]
 
 
+def get_chat(chat_id: str, database_path: Path | None = None) -> dict | None:
+    """Return metadata and message count for a single chat, or None if missing."""
+    db_path = Path(database_path) if database_path is not None else DATABASE_PATH
+    if not chat_id or not db_path.exists():
+        return None
+    with closing(_connect(db_path)) as connection:
+        row = connection.execute(
+            """
+            SELECT c.id, c.title, c.created_at, c.updated_at, c.specialist_id,
+                   COUNT(m.id) AS message_count
+            FROM chats c
+            LEFT JOIN messages m ON m.chat_id = c.id
+            WHERE c.id = ?
+            GROUP BY c.id
+            """,
+            (chat_id,),
+        ).fetchone()
+    if row is None:
+        return None
+    cid, title, created_at, updated_at, specialist_id, message_count = row
+    return {
+        "id": cid,
+        "title": title,
+        "created_at": created_at,
+        "updated_at": updated_at,
+        "specialist_id": specialist_id,
+        "message_count": message_count,
+    }
+
+
 def get_chat_specialist(chat_id: str) -> str | None:
     with closing(_connect()) as connection:
         row = connection.execute(

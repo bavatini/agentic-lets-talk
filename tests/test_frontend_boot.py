@@ -274,6 +274,99 @@ class FrontendBootTests(unittest.TestCase):
         non_tables = "Heading\n---\n\nParagraph.\n\n---\n\nEnd."
         self.assertEqual(split_markdown_table_blocks(non_tables), [(non_tables, False)])
 
+    def test_connecting_status_uses_theme_fill_animation(self):
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertGreaterEqual(css.count("--status-connecting-gradient:"), 2)
+        self.assertGreaterEqual(css.count("--status-connecting-accent:"), 2)
+
+        label_selector = (
+            '[data-testid="stStatusWidget"] [data-testid="stConnectionStatus"] label {'
+        )
+        label_start = css.index(label_selector)
+        label_end = css.index("}", label_start)
+        label_block = css[label_start:label_end]
+        for token in (
+            "background-image: var(--status-connecting-gradient);",
+            "background-clip: text;",
+            "-webkit-text-fill-color: transparent !important;",
+            "animation: bavatini-connecting-fill",
+        ):
+            self.assertIn(token, label_block)
+
+        self.assertIn("@keyframes bavatini-connecting-fill", css)
+        self.assertIn("@keyframes bavatini-connecting-icon", css)
+
+        svg_selector = (
+            '[data-testid="stStatusWidget"] [data-testid="stConnectionStatus"] svg {'
+        )
+        svg_start = css.index(svg_selector)
+        svg_end = css.index("}", svg_start)
+        svg_block = css[svg_start:svg_end]
+        self.assertIn("animation: bavatini-connecting-icon", svg_block)
+
+        generic_svg_start = css.index('[data-testid="stStatusWidget"] svg {')
+        generic_svg_end = css.index("}", generic_svg_start)
+        generic_svg_block = css[generic_svg_start:generic_svg_end]
+        self.assertNotIn("color: var(--brand-purple) !important;", generic_svg_block)
+
+        reduced_start = css.index("@media (prefers-reduced-motion: reduce)")
+        reduced_block = css[reduced_start:]
+        reduced_label_start = reduced_block.index(label_selector)
+        reduced_label_end = reduced_block.index("}", reduced_label_start)
+        reduced_label_block = reduced_block[reduced_label_start:reduced_label_end]
+        self.assertIn("background-image: none;", reduced_label_block)
+        self.assertIn(
+            "-webkit-text-fill-color: var(--brand-purple) !important;",
+            reduced_label_block,
+        )
+
+    def test_sidebar_min_width_prevents_new_chat_button_wrap(self):
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--sidebar-min-width: 260px;", css)
+        self.assertIn("--sidebar-min-width: min(86vw, 260px);", css)
+
+        expanded_selector = '[data-testid="stSidebar"][aria-expanded="true"] {'
+        expanded_start = css.index(expanded_selector)
+        expanded_end = css.index("}", expanded_start)
+        expanded_block = css[expanded_start:expanded_end]
+        self.assertIn(
+            "min-width: var(--sidebar-min-width) !important;",
+            expanded_block,
+        )
+
+        sidebar_selector = '[data-testid="stSidebar"] {'
+        sidebar_start = css.index(sidebar_selector)
+        sidebar_end = css.index("}", sidebar_start)
+        sidebar_block = css[sidebar_start:sidebar_end]
+        self.assertNotIn("min-width:", sidebar_block)
+
+        new_chat_p_selector = (
+            '[data-testid="stSidebar"] .st-key-new_chat button '
+            '[data-testid="stMarkdownContainer"] p {'
+        )
+        p_start = css.index(new_chat_p_selector)
+        p_end = css.index("}", p_start)
+        p_block = css[p_start:p_end]
+        self.assertIn("white-space: nowrap;", p_block)
+
+    def test_suggestion_icons_hidden_while_connecting(self):
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
+            encoding="utf-8"
+        )
+        selector = (
+            'body:has([data-testid="stStatusWidget"] [data-testid="stConnectionStatus"]) '
+            '[class*="st-key-sug_"] button::before {'
+        )
+        start = css.index(selector)
+        end = css.index("}", start)
+        block = css[start:end]
+        self.assertIn("content: none !important;", block)
+        self.assertIn("display: none !important;", block)
+
 
 if __name__ == "__main__":
     unittest.main()

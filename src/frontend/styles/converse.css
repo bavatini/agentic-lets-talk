@@ -4,6 +4,7 @@
     --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
     --font-display: "Plus Jakarta Sans", var(--font-body);
     --sidebar-width: 340px;
+    --sidebar-min-width: 260px;
     --chat-max-width: clamp(620px, 46vw, 900px);
     --chat-composer-max-width: 100%;
     --chat-table-max-width: calc(var(--chat-main-width, calc(100vw - var(--sidebar-width))) - 64px);
@@ -42,6 +43,15 @@
     --sidebar-text-soft: #6B5A86;
     --sidebar-gradient-mid: #5E3CB8;
     --sidebar-gradient-end: #179FD8;
+    --status-connecting-accent: var(--sidebar-gradient-end);
+    --status-connecting-gradient: linear-gradient(
+        90deg,
+        var(--brand-deep) 0%,
+        var(--brand-purple) 28%,
+        var(--sidebar-gradient-end) 50%,
+        var(--brand-purple) 72%,
+        var(--brand-deep) 100%
+    );
     --dark-surface-deep: #181121;
     --dark-surface-mid: #312542;
     --dark-surface-hover: #403054;
@@ -89,6 +99,15 @@ body[data-theme="dark"] {
     --brand-purple-hover: #8B5CF6;
     --brand-purple-soft: #2B2043;
     --brand-cyan: #67D4FF;
+    --status-connecting-accent: var(--brand-cyan);
+    --status-connecting-gradient: linear-gradient(
+        90deg,
+        var(--brand-purple) 0%,
+        var(--brand-cyan) 32%,
+        var(--brand-deep) 50%,
+        var(--brand-cyan) 68%,
+        var(--brand-purple) 100%
+    );
     --canvas: #120E1B;
     --surface: #211A2E;
     --surface-raised: #241B34;
@@ -331,6 +350,39 @@ header,
     color: var(--brand-deep) !important;
 }
 
+[data-testid="stStatusWidget"] [data-testid="stConnectionStatus"] label {
+    display: inline-block;
+    font-weight: 600;
+    letter-spacing: 0.04em;
+    background-image: var(--status-connecting-gradient);
+    background-size: 200% 100%;
+    background-position: 200% 50%;
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent !important;
+    -webkit-text-fill-color: transparent !important;
+    animation: bavatini-connecting-fill 2s linear infinite;
+}
+
+@keyframes bavatini-connecting-fill {
+    0% {
+        background-position: 200% 50%;
+    }
+    100% {
+        background-position: 0% 50%;
+    }
+}
+
+@keyframes bavatini-connecting-icon {
+    0%,
+    100% {
+        color: var(--brand-purple);
+    }
+    50% {
+        color: var(--status-connecting-accent);
+    }
+}
+
 [data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningIcon"] {
     position: relative;
     display: inline-flex !important;
@@ -375,11 +427,21 @@ header,
     }
 }
 
-[data-testid="stStatusWidget"] svg,
+[data-testid="stStatusWidget"] svg {
+    color: var(--brand-purple);
+    fill: currentColor !important;
+}
+
 [data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningIcon"] svg,
 [data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningManIcon"] {
     color: var(--brand-purple) !important;
     fill: currentColor !important;
+}
+
+[data-testid="stStatusWidget"] [data-testid="stConnectionStatus"] svg {
+    color: var(--brand-purple);
+    fill: currentColor !important;
+    animation: bavatini-connecting-icon 2s ease-in-out infinite;
 }
 
 [data-testid="stStatusWidget"] svg path:not([fill="none"]) {
@@ -1685,6 +1747,10 @@ body:has(.st-key-knowledge_upload_drawer) [data-testid="stBottom"] {
     box-shadow: var(--shadow-sm);
 }
 
+[data-testid="stSidebar"][aria-expanded="true"] {
+    min-width: var(--sidebar-min-width) !important;
+}
+
 [data-testid="stSidebar"] > div:first-child {
     width: 100%;
     height: 100vh;
@@ -2139,6 +2205,7 @@ body[data-theme="dark"] .brand-logo-dark {
     align-items: center;
     justify-content: center;
     gap: 8px;
+    white-space: nowrap;
 }
 
 [data-testid="stSidebar"] .st-key-new_chat button [data-testid="stMarkdownContainer"] p::before {
@@ -2293,6 +2360,11 @@ body[data-theme="dark"] .brand-logo-dark {
     -webkit-mask-image: var(--icon-send);
     mask-image: var(--icon-send);
     transition: transform 160ms ease, opacity 160ms ease;
+}
+
+body:has([data-testid="stStatusWidget"] [data-testid="stConnectionStatus"]) [class*="st-key-sug_"] button::before {
+    content: none !important;
+    display: none !important;
 }
 
 [class*="st-key-sug_"] button:hover {
@@ -4018,6 +4090,7 @@ body[data-theme="dark"] .chat-rename-error {
 @media (max-width: 768px) {
     :root {
         --sidebar-width: min(86vw, 300px);
+        --sidebar-min-width: min(86vw, 260px);
     }
 
     [data-testid="stAppViewContainer"],
@@ -4460,6 +4533,8 @@ body[data-theme="dark"] .chat-rename-error {
     .st-key-specialist_selector_toolbar,
     .st-key-specialist_selector_menu,
     [data-testid="stStatusWidget"] [data-testid="stStatusWidgetRunningIcon"]::before,
+    [data-testid="stStatusWidget"] [data-testid="stConnectionStatus"] label,
+    [data-testid="stStatusWidget"] [data-testid="stConnectionStatus"] svg,
     [class*="st-key-sug_"] button,
     [class*="st-key-sug_"] button::before,
     [class*="st-key-sug_"] p,
@@ -4485,6 +4560,12 @@ body[data-theme="dark"] .chat-rename-error {
         background: none;
         color: var(--muted) !important;
         -webkit-text-fill-color: var(--muted) !important;
+    }
+
+    [data-testid="stStatusWidget"] [data-testid="stConnectionStatus"] label {
+        background-image: none;
+        color: var(--brand-purple) !important;
+        -webkit-text-fill-color: var(--brand-purple) !important;
     }
 
 }

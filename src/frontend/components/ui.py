@@ -1298,6 +1298,16 @@ def build_browser_bridge_script(api_url: str = API_URL) -> str:
                 stopWrap.style.zIndex = '102';
             }
         }
+        const mainEl = doc.querySelector('.stMain');
+        if (mainEl) {
+            const mainWidth = Math.round(mainEl.clientWidth);
+            if (mainWidth > 0) {
+                const nextMainWidth = mainWidth + 'px';
+                if (doc.documentElement.style.getPropertyValue('--chat-main-width') !== nextMainWidth) {
+                    doc.documentElement.style.setProperty('--chat-main-width', nextMainWidth);
+                }
+            }
+        }
         const drawer = doc.querySelector('.st-key-knowledge_upload_drawer');
         const sidebarForDrawer = doc.querySelector('[data-testid="stSidebar"]');
         if (drawer && sidebarForDrawer) {
@@ -1319,6 +1329,8 @@ def build_browser_bridge_script(api_url: str = API_URL) -> str:
     resizeObserver.observe(doc.body);
     const sidebarEl = doc.querySelector('[data-testid="stSidebar"]');
     if (sidebarEl) resizeObserver.observe(sidebarEl);
+    const mainElForResize = doc.querySelector('.stMain');
+    if (mainElForResize) resizeObserver.observe(mainElForResize);
     win.addEventListener('resize', alignComposerControls);
     win.__stopBtnCleanup?.();
     win.__stopBtnCleanup = function() {
@@ -2183,6 +2195,16 @@ def render_browser_bridge() -> None:
                         stopWrap.style.zIndex = '102';
                     }
                 }
+                const mainEl = doc.querySelector('.stMain');
+                if (mainEl) {
+                    const mainWidth = Math.round(mainEl.clientWidth);
+                    if (mainWidth > 0) {
+                        const nextMainWidth = mainWidth + 'px';
+                        if (doc.documentElement.style.getPropertyValue('--chat-main-width') !== nextMainWidth) {
+                            doc.documentElement.style.setProperty('--chat-main-width', nextMainWidth);
+                        }
+                    }
+                }
                 const drawer = doc.querySelector('.st-key-knowledge_upload_drawer');
                 const sidebarForDrawer = doc.querySelector('[data-testid="stSidebar"]');
                 if (drawer && sidebarForDrawer) {
@@ -2201,6 +2223,8 @@ def render_browser_bridge() -> None:
             resizeObserver.observe(doc.body);
             const sidebarEl = doc.querySelector('[data-testid="stSidebar"]');
             if (sidebarEl) resizeObserver.observe(sidebarEl);
+            const mainElForResize = doc.querySelector('.stMain');
+            if (mainElForResize) resizeObserver.observe(mainElForResize);
             parentWin.addEventListener('resize', alignComposerControls);
             parentWin.__stopBtnCleanup?.();
             parentWin.__stopBtnCleanup = function() {

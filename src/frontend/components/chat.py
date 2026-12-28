@@ -364,6 +364,125 @@ def split_answer_and_sources(
     return body_markdown, source_items, speakable_text
 
 
+_TABLE_SEP_CELL_PATTERN = re.compile(r"^\s*:?-{1,}:?\s*$")
+_FENCE_OPEN_PATTERN = re.compile(r"^\s{0,3}(`{3,}|~{3,})")
+
+
+def _split_table_cells(line: str) -> list[str]:
+    stripped = line.strip()
+    if stripped.startswith("|"):
+        stripped = stripped[1:]
+    if stripped.endswith("|") and not stripped.endswith(r"\|"):
+        stripped = stripped[:-1]
+    return re.split(r"(?<!\\)\|", stripped)
+
+
+def _is_markdown_table_separator(line: str) -> bool:
+    stripped = line.strip()
+    if "|" not in stripped:
+        return False
+    cells = _split_table_cells(stripped)
+    return bool(cells) and all(_TABLE_SEP_CELL_PATTERN.match(cell) for cell in cells)
+
+
+def _is_markdown_table_header(line: str, separator_line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or "|" not in stripped:
+        return False
+    if stripped.startswith(("```", "~~~")):
+        return False
+    header_cells = _split_table_cells(line)
+    sep_cells = _split_table_cells(separator_line)
+    return bool(header_cells) and len(header_cells) == len(sep_cells)
+
+
+def _is_markdown_table_row(line: str) -> bool:
+    stripped = line.strip()
+    if not stripped or "|" not in stripped:
+        return False
+    if stripped.startswith(("```", "~~~", "#", ">")):
+        return False
+    return True
+
+
+def split_markdown_table_blocks(markdown_text: str) -> list[tuple[str, bool]]:
+    """Split Markdown into prose and GFM table chunks, ignoring tables in code fences."""
+    normalized = (markdown_text or "").replace("\r\n", "\n").replace("\r", "\n")
+    if not normalized.strip():
+        return []
+    lines = normalized.split("\n")
+    blocks: list[tuple[str, bool]] = []
+    prose_lines: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    saw_table = False
+    index = 0
+
+    while index < len(lines):
+        line = lines[index]
+        if fence_char:
+            prose_lines.append(line)
+            if re.match(
+                rf"^\s{{0,3}}{re.escape(fence_char)}{{{fence_len},}}\s*$",
+                line,
+            ):
+                fence_char = ""
+                fence_len = 0
+            index += 1
+            continue
+
+        fence_match = _FENCE_OPEN_PATTERN.match(line)
+        if fence_match:
+            marker = fence_match.group(1)
+            fence_char = marker[0]
+            fence_len = len(marker)
+            prose_lines.append(line)
+            index += 1
+            continue
+
+        if (
+            index + 1 < len(lines)
+            and _is_markdown_table_separator(lines[index + 1])
+            and _is_markdown_table_header(line, lines[index + 1])
+        ):
+            prose = "\n".join(prose_lines).strip("\n")
+            if prose.strip():
+                blocks.append((prose, False))
+            prose_lines = []
+            table_lines = [line, lines[index + 1]]
+            index += 2
+            while index < len(lines) and _is_markdown_table_row(lines[index]):
+                table_lines.append(lines[index])
+                index += 1
+            blocks.append(("\n".join(table_lines), True))
+            saw_table = True
+            continue
+
+        prose_lines.append(line)
+        index += 1
+
+    if not saw_table:
+        return [(markdown_text, False)]
+
+    prose = "\n".join(prose_lines).strip("\n")
+    if prose.strip():
+        blocks.append((prose, False))
+    return blocks
+
+
+def _render_markdown_body(body_markdown: str, scope_key: str) -> None:
+    if not body_markdown:
+        return
+    for block_idx, (block_text, is_table) in enumerate(
+        split_markdown_table_blocks(body_markdown)
+    ):
+        if is_table:
+            with st.container(key=f"chat_table_view_{scope_key}_{block_idx}"):
+                st.markdown(block_text)
+        else:
+            st.markdown(block_text)
+
+
 def build_answer_footer_html(
     source_items: list[dict[str, str]],
     speakable_text: str,
@@ -588,8 +707,7 @@ def _render_answer(data: dict) -> None:
         body_markdown, source_items, speakable_text = split_answer_and_sources(
             data["answer"], source_links
         )
-        if body_markdown:
-            st.markdown(body_markdown)
+        _render_markdown_body(body_markdown, f"live_{len(st.session_state.messages)}")
         if attachment:
             _render_file_attachment(attachment)
         empty_source_label = (
@@ -791,8 +909,7 @@ def _render_messages() -> None:
                 body_markdown, source_items, speakable_text = split_answer_and_sources(
                     message["content"], source_links
                 )
-                if body_markdown:
-                    st.markdown(body_markdown)
+                _render_markdown_body(body_markdown, f"msg_{message_index}")
                 if metadata.get("file_attachment"):
                     _render_file_attachment(metadata["file_attachment"])
                 if (

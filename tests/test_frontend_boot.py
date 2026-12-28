@@ -197,18 +197,82 @@ class FrontendBootTests(unittest.TestCase):
         ):
             self.assertIn(token, script)
 
-    def test_desktop_chat_layout_uses_wide_container(self):
+    def test_desktop_chat_layout_uses_compact_width_and_extends_table_view(self):
         css = (ROOT / "src" / "frontend" / "styles" / "chatbot.css").read_text(
             encoding="utf-8"
         )
         for token in (
-            "--chat-max-width: 1280px;",
-            "--chat-composer-max-width: 1216px;",
+            "--chat-max-width: clamp(620px, 46vw, 900px);",
+            "--chat-composer-max-width: 100%;",
+            "--chat-table-max-width:",
             "max-width: var(--chat-max-width);",
             "max-width: var(--chat-max-width) !important;",
             "max-width: var(--chat-composer-max-width);",
+            '[class*="st-key-chat_table_view_"]',
+            "max-width: max(100%, var(--chat-table-max-width)) !important;",
         ):
             self.assertIn(token, css)
+
+        script = ui.build_browser_bridge_script()
+        for token in ("--chat-main-width", ".stMain"):
+            self.assertIn(token, script)
+
+    def test_split_markdown_table_blocks(self):
+        from src.frontend.components.chat import split_markdown_table_blocks
+
+        plain = "Intro paragraph.\n\n- item 1\n- item 2"
+        self.assertEqual(split_markdown_table_blocks(plain), [(plain, False)])
+        self.assertEqual(split_markdown_table_blocks("   \n\t  "), [])
+
+        mixed = (
+            "Summary before.\n\n"
+            "| Col A | Col B |\n"
+            "| --- | ---: |\n"
+            "| 1 | 2 |\n"
+            "| 3 | 4 |\n\n"
+            "Summary after."
+        )
+        self.assertEqual(
+            split_markdown_table_blocks(mixed),
+            [
+                ("Summary before.", False),
+                ("| Col A | Col B |\n| --- | ---: |\n| 1 | 2 |\n| 3 | 4 |", True),
+                ("Summary after.", False),
+            ],
+        )
+
+        multi = (
+            "First:\n\n"
+            "| A | B |\n"
+            "| - | - |\n"
+            "| 1 | 2 |\n\n"
+            "Between.\n\n"
+            "C | D\n"
+            "--- | ---\n"
+            "3 | 4\n"
+        )
+        self.assertEqual(
+            split_markdown_table_blocks(multi),
+            [
+                ("First:", False),
+                ("| A | B |\n| - | - |\n| 1 | 2 |", True),
+                ("Between.", False),
+                ("C | D\n--- | ---\n3 | 4", True),
+            ],
+        )
+
+        fenced = (
+            "Example:\n\n"
+            "```markdown\n"
+            "| A | B |\n"
+            "| --- | --- |\n"
+            "| 1 | 2 |\n"
+            "```\n"
+        )
+        self.assertEqual(split_markdown_table_blocks(fenced), [(fenced, False)])
+
+        non_tables = "Heading\n---\n\nParagraph.\n\n---\n\nEnd."
+        self.assertEqual(split_markdown_table_blocks(non_tables), [(non_tables, False)])
 
 
 if __name__ == "__main__":

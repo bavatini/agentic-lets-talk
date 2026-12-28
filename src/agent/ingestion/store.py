@@ -989,6 +989,124 @@ class ManualUploadStore:
         matches = self.find_uploaded_files(query)
         return matches[0] if matches else None
 
+    def find_uploaded_sections(self, query: str) -> list[dict]:
+        cleaned = _clean_open_target(query)
+        if not cleaned:
+            return []
+        query_lower = unicodedata.normalize("NFC", cleaned).casefold()
+        query_norm = _normalize_lookup(cleaned)
+        query_folded = _normalize_lookup_folded(cleaned)
+        query_tokens = [token for token in query_norm.split() if token]
+        query_folded_tokens = [token for token in query_folded.split() if token]
+        if not query_norm:
+            return []
+
+        with self._connect() as connection:
+            approved_rows = connection.execute(
+                """
+                SELECT record_key, document_json, output_path,
+                       import_id, source_filename, original_path, media_type
+                FROM approved_dataset_records
+                ORDER BY approved_at DESC
+                """
+            ).fetchall()
+
+        scored: list[tuple[tuple[float, int, int, int], dict]] = []
+        for doc_idx, row in enumerate(approved_rows):
+            import_id = row["import_id"]
+            filename = row["source_filename"]
+            if not import_id or not filename:
+                continue
+            try:
+                document = json.loads(row["document_json"])
+            except (TypeError, ValueError):
+                continue
+            if not isinstance(document, dict):
+                continue
+
+            ordered_headings: list[tuple[int, str]] = []
+            for raw_sec in document.get("sections") or []:
+                if not isinstance(raw_sec, dict):
+                    continue
+                content = str(raw_sec.get("content") or "").strip()
+                if not content:
+                    continue
+                heading = str(raw_sec.get("heading") or "").strip() or "Section"
+                ordered_headings.append((len(ordered_headings) + 1, heading))
+
+            qa_pairs = [
+                q for q in (document.get("qa_pairs") or []) if isinstance(q, dict)
+            ]
+            if any(str(q.get("question") or "").strip() for q in qa_pairs):
+                ordered_headings.append(
+                    (len(ordered_headings) + 1, "Questions and answers")
+                )
+
+            category = document.get("category", "")
+            title = document.get("title", Path(filename).stem)
+            media_type = _guess_media_type(filename, row["media_type"])
+            doc_id = Path(filename).stem
+            url = f"/datasets/imports/{import_id}/file"
+
+            for sec_idx, heading in ordered_headings:
+                heading_lower = unicodedata.normalize("NFC", heading).casefold()
+                heading_norm = _normalize_lookup(heading)
+                heading_folded = _normalize_lookup_folded(heading)
+
+                tier: float | None = None
+                length_diff = 0
+                if heading_lower == query_lower:
+                    tier = 0
+                elif heading_norm == query_norm:
+                    tier = 1
+                elif query_folded and heading_folded == query_folded:
+                    tier = 1.5
+                elif len(query_norm) >= 4 and query_norm in heading_norm:
+                    tier = 2
+                    length_diff = abs(len(heading_norm) - len(query_norm))
+                elif (
+                    len(query_folded) >= 4
+                    and query_folded
+                    and query_folded in heading_folded
+                ):
+                    tier = 2.5
+                    length_diff = abs(len(heading_folded) - len(query_folded))
+                elif len(query_tokens) >= 2 and all(
+                    token in heading_norm.split() for token in query_tokens
+                ):
+                    tier = 3
+                    length_diff = abs(len(heading_norm) - len(query_norm))
+                elif len(query_folded_tokens) >= 2 and all(
+                    token in heading_folded.split() for token in query_folded_tokens
+                ):
+                    tier = 3.5
+                    length_diff = abs(len(heading_folded) - len(query_folded))
+
+                if tier is not None:
+                    scored.append(
+                        (
+                            (tier, length_diff, doc_idx, sec_idx),
+                            {
+                                "import_id": import_id,
+                                "filename": filename,
+                                "doc_id": doc_id,
+                                "title": title,
+                                "record_key": row["record_key"],
+                                "category": category,
+                                "media_type": media_type,
+                                "url": url,
+                                "section_index": sec_idx,
+                                "section_heading": heading,
+                            },
+                        )
+                    )
+
+        if not scored:
+            return []
+        scored.sort(key=lambda entry: entry[0])
+        best_tier = scored[0][0][0]
+        return [item for (tier, _, _, _), item in scored if tier == best_tier]
+
     def update_extracted(
         self,
         import_id: str,

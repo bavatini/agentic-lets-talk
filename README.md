@@ -21,7 +21,7 @@ lets-talk/
 │   │   │   ├── edge_cases.json         <- Conversational edge cases & language ability
 │   │   │   ├── policies.json           <- Deterministic AI policy rules
 │   │   │   └── suggestions.json        <- Welcome-screen suggestions
-│   │   └── record/                     <- Approved manual uploads (gitignored)
+│   │   └── records/                    <- Approved manual uploads (gitignored)
 │   │       └── <category>/<original-name>.txt
 │   ├── prompts/
 │   │   ├── system.txt                  <- Runtime assistant system prompt
@@ -212,7 +212,7 @@ configured Gemini-compatible vision model:
    `"Learn and Apply this template"`) that is persisted into
    `data/prompts/cooking/<category>.txt` for future extractions.
 5. Writes approved content as section-aware text into
-   `data/dataset/record/<category>/<original-name>.txt` and refreshes ChromaDB,
+   `data/dataset/records/<category>/<original-name>.txt` and refreshes ChromaDB,
    BGE embeddings, BM25, and reranking. The original uploaded extension is
    replaced with `.txt`; the filename stem and category are preserved.
 6. Persists approval events in `data/upload_audit.jsonl` and
@@ -221,7 +221,7 @@ configured Gemini-compatible vision model:
    to compact local upload/chat storage.
 
 Built-in knowledge belongs under `data/dataset/faq/<category>/`. Approved
-manual uploads belong under `data/dataset/record/<category>/`. Existing approved
+manual uploads belong under `data/dataset/records/<category>/`. Existing approved
 records using legacy locations are reconciled to this structure when the
 application starts.
 
@@ -230,7 +230,10 @@ Original approved files remain in `data/uploads/<category>/<YYYYMMDDHHMMSS><hash
 via `GET /datasets/imports/{import_id}/file`. Source citations for uploaded
 documents render as clickable links in chat answers, and `"Open <title or filename>"`
 or `"Read <title or filename>"` commands retrieve the full document verbatim
-(showing clickable disambiguation options when multiple files match).
+(showing clickable disambiguation options when multiple files match). Very large
+approved documents opened with `"Open <file>"` or `"Mở <file>"` bypass LLM echoing
+and render directly with an overview/table of contents, clickable section navigation,
+table-aware pagination, and an original file attachment link.
 
 Aggregate operational questions such as "How many pending dataset uploads are
 there?" use an allowlisted SQL tool. The model cannot submit arbitrary SQL.
@@ -443,7 +446,7 @@ The application accepts any OpenAI-compatible API through these variables:
 | What to change | Where |
 | -------------- | ------- |
 | System documents | Add `.txt` files under `data/dataset/faq/<category>/` |
-| Uploaded documents | Use the **Upload Document** drawer; approved files are stored under `data/dataset/record/<category>/` |
+| Uploaded documents | Use the **Upload Document** drawer; approved files are stored under `data/dataset/records/<category>/` |
 | Welcome suggestions | Edit `data/dataset/system/suggestions.json` |
 | Edge cases & policies | Edit `data/dataset/system/edge_cases.json` and `data/dataset/system/policies.json` |
 | OCR extraction prompts | Edit base prompt `data/prompts/extraction.txt`; category-learned prompts are stored under `data/prompts/cooking/` (via `PROMPT_VERSION` in `src/agent/settings.py`) |

@@ -34,6 +34,27 @@ from src.agent.settings import (
 
 issue_logger = get_issue_logger()
 
+_OPEN_FILE_PREFIX_MODIFIER_PATTERN = re.compile(
+    r"^(?:(?:please|can you|could you)\s+)?"
+    r"(?P<verb>open|read|show|view)\s+"
+    r"(?:(?:the)\s+)?"
+    r"(?:(?P<kind>section|part)\s+(?P<num>\d+)\s+of\s+(?:the\s+)?)?"
+    r"(?P<noun>file|document|pdf|attachment)?\s*(?P<rest>.+)$"
+    r"|^(?:(?:hãy|vui lòng|làm ơn|giúp tôi)\s+)?"
+    r"(?P<vi_verb>mở|đọc|xem)\s+"
+    r"(?:(?P<vi_kind>mục|phần|trang)\s+(?P<vi_num>\d+)\s+của\s+)?"
+    r"(?P<vi_noun>tài liệu|tệp|hồ sơ|file|pdf)?\s*(?P<vi_rest>.+)$",
+    re.IGNORECASE,
+)
+_OPEN_FILE_FULL_PREFIX_PATTERN = re.compile(
+    r"^(?:(?:please|can you|could you)\s+)?"
+    r"(?:open|read|show|view)\s+(?:the\s+)?full\s+"
+    r"(?:(?P<noun>file|document|pdf|attachment)\s+)?(?P<rest>.+)$"
+    r"|^(?:(?:hãy|vui lòng|làm ơn|giúp tôi)\s+)?"
+    r"(?P<vi_verb>mở|đọc|xem)\s+toàn\s+bộ\s+"
+    r"(?:(?P<vi_noun>tài liệu|tệp|hồ sơ|file|pdf)\s+)?(?P<vi_rest>.+)$",
+    re.IGNORECASE,
+)
 _OPEN_FILE_EXPLICIT_PATTERN = re.compile(
     r"^(?:(?:please|can you|could you)\s+)?"
     r"(?:open|read|show|view)\s+(?:the\s+)?(?:file|document|pdf|attachment)\s+(.+)$"
@@ -44,6 +65,28 @@ _OPEN_FILE_EXPLICIT_PATTERN = re.compile(
 _OPEN_FILE_BARE_PATTERN = re.compile(
     r"^(?:(?:please|can you|could you)\s+)?open\s+(.+)$"
     r"|^(?:(?:hãy|vui lòng|làm ơn|giúp tôi)\s+)?mở\s+(.+)$",
+    re.IGNORECASE,
+)
+_OPEN_SUFFIX_DELIMITER_PATTERN = re.compile(r"\s+(?:—|–|\||--)\s+")
+_SUFFIX_SEC_PART_PATTERN = re.compile(
+    r"^(?:section|mục)\s+(\d+)\s+(?:part|phần|trang)\s+(\d+)(?:\s*/\s*\d+)?$",
+    re.IGNORECASE,
+)
+_SUFFIX_SEC_RANGE_PATTERN = re.compile(
+    r"^(?:sections?|mục)\s+(\d+)\s*[-–]\s*(\d+)$",
+    re.IGNORECASE,
+)
+_SUFFIX_SEC_INDEX_PATTERN = re.compile(
+    r"^(?:section|mục)\s+(\d+)(?:\s*:\s*.+)?$",
+    re.IGNORECASE,
+)
+_SUFFIX_PART_PATTERN = re.compile(
+    r"^(?:part|phần|trang)\s+(\d+)(?:\s*/\s*\d+)?$",
+    re.IGNORECASE,
+)
+_SUFFIX_FULL_PATTERN = re.compile(r"^(?:full|toàn\s+bộ)$", re.IGNORECASE)
+_VI_CHAR_PATTERN = re.compile(
+    r"[àáạảãâầấậẩẫăằắặẳẵèéẹẻẽêềếệểễìíịỉĩòóọỏõôồốộổỗơờớợởỡùúụủũưừứựửữỳýỵỷỹđ]",
     re.IGNORECASE,
 )
 _TIMESTAMPED_HASH_PATTERN = re.compile(
@@ -84,20 +127,132 @@ def _upload_folder_name(import_id: str, created_at: str | None = None) -> str:
     return f"{_timestamp_prefix(created_at)}{import_id[:12]}"
 
 
-def parse_open_file_command(question: str) -> tuple[str, bool] | None:
-    """Parse an 'Open <filename>' or Vietnamese 'Mở <tài liệu>' command."""
+def parse_open_file_request(question: str) -> dict | None:
+    """Parse an 'Open <file>' / 'Mở <tài liệu>' command with optional section/part/full modifiers."""
     text = re.sub(r"\s+", " ", unicodedata.normalize("NFC", question or "").strip())
     if not text:
         return None
-    explicit_match = _OPEN_FILE_EXPLICIT_PATTERN.match(text)
-    if explicit_match:
-        target = _clean_open_target(explicit_match.group(1) or explicit_match.group(2))
-        return (target, True) if target else None
-    bare_match = _OPEN_FILE_BARE_PATTERN.match(text)
-    if bare_match:
-        target = _clean_open_target(bare_match.group(1) or bare_match.group(2))
-        return (target, False) if target else None
-    return None
+
+    full = False
+    section_index: int | None = None
+    section_range: tuple[int, int] | None = None
+    section_query: str | None = None
+    part: int | None = None
+    explicit = False
+    is_vi = False
+    raw_target = ""
+
+    full_match = _OPEN_FILE_FULL_PREFIX_PATTERN.match(text)
+    if full_match:
+        full = True
+        if full_match.group("vi_verb"):
+            is_vi = True
+            explicit = bool(full_match.group("vi_noun"))
+            raw_target = full_match.group("vi_rest") or ""
+        else:
+            explicit = bool(full_match.group("noun"))
+            raw_target = full_match.group("rest") or ""
+    else:
+        prefix_match = _OPEN_FILE_PREFIX_MODIFIER_PATTERN.match(text)
+        matched_prefix = False
+        if prefix_match:
+            if prefix_match.group("vi_verb") and prefix_match.group("vi_kind"):
+                matched_prefix = True
+                is_vi = True
+                explicit = bool(prefix_match.group("vi_noun"))
+                kind = prefix_match.group("vi_kind").casefold()
+                num = int(prefix_match.group("vi_num"))
+                if kind == "mục":
+                    section_index = num
+                else:
+                    part = num
+                raw_target = prefix_match.group("vi_rest") or ""
+            elif prefix_match.group("verb") and prefix_match.group("kind"):
+                matched_prefix = True
+                explicit = bool(prefix_match.group("noun"))
+                kind = prefix_match.group("kind").casefold()
+                num = int(prefix_match.group("num"))
+                if kind == "section":
+                    section_index = num
+                else:
+                    part = num
+                raw_target = prefix_match.group("rest") or ""
+
+        if not matched_prefix:
+            explicit_match = _OPEN_FILE_EXPLICIT_PATTERN.match(text)
+            if explicit_match:
+                explicit = True
+                if explicit_match.group(2) is not None:
+                    is_vi = True
+                    raw_target = explicit_match.group(2)
+                else:
+                    raw_target = explicit_match.group(1)
+            else:
+                bare_match = _OPEN_FILE_BARE_PATTERN.match(text)
+                if not bare_match:
+                    return None
+                if bare_match.group(2) is not None:
+                    is_vi = True
+                    raw_target = bare_match.group(2)
+                else:
+                    raw_target = bare_match.group(1)
+
+    cleaned_raw = raw_target.strip().rstrip(".!?")
+    delim_match = _OPEN_SUFFIX_DELIMITER_PATTERN.search(cleaned_raw)
+    if delim_match:
+        target_part = cleaned_raw[: delim_match.start()]
+        suffix_part = cleaned_raw[delim_match.end() :].strip()
+        if suffix_part:
+            sec_part_m = _SUFFIX_SEC_PART_PATTERN.match(suffix_part)
+            sec_range_m = _SUFFIX_SEC_RANGE_PATTERN.match(suffix_part)
+            sec_idx_m = _SUFFIX_SEC_INDEX_PATTERN.match(suffix_part)
+            part_m = _SUFFIX_PART_PATTERN.match(suffix_part)
+            full_m = _SUFFIX_FULL_PATTERN.match(suffix_part)
+            if sec_part_m:
+                section_index = int(sec_part_m.group(1))
+                part = int(sec_part_m.group(2))
+            elif sec_range_m:
+                start_i = int(sec_range_m.group(1))
+                end_i = int(sec_range_m.group(2))
+                section_range = (min(start_i, end_i), max(start_i, end_i))
+            elif sec_idx_m:
+                section_index = int(sec_idx_m.group(1))
+            elif part_m:
+                part = int(part_m.group(1))
+            elif full_m:
+                full = True
+            else:
+                section_query = suffix_part
+            if _VI_CHAR_PATTERN.search(suffix_part) or re.match(
+                r"^(?:mục|phần|trang|toàn\s+bộ)\b", suffix_part, re.IGNORECASE
+            ):
+                is_vi = True
+    else:
+        target_part = cleaned_raw
+
+    target = _clean_open_target(target_part)
+    if not target:
+        return None
+    if not is_vi and _VI_CHAR_PATTERN.search(text):
+        is_vi = True
+    return {
+        "target": target,
+        "explicit": explicit,
+        "full": full,
+        "section_index": section_index,
+        "section_range": section_range,
+        "section_query": section_query,
+        "part": part,
+        "language": "vi" if is_vi else "en",
+    }
+
+
+def parse_open_file_command(question: str) -> tuple[str, bool] | None:
+    """Parse an 'Open <filename>' or Vietnamese 'Mở <tài liệu>' command."""
+    parsed = parse_open_file_request(question)
+    if parsed is None:
+        return None
+    return (parsed["target"], parsed["explicit"])
 
 
 def _clean_open_target(raw: str) -> str:
@@ -583,6 +738,76 @@ class ManualUploadStore:
             "status": row["status"],
             "url": f"/datasets/imports/{row['id']}/file",
             "output_path": approved["output_path"] if approved else None,
+        }
+
+    def get_openable_document(self, import_id: str) -> dict | None:
+        if not import_id:
+            return None
+        with self._connect() as connection:
+            approved = connection.execute(
+                """
+                SELECT record_key, document_json, output_path,
+                       import_id, source_filename, original_path, media_type
+                FROM approved_dataset_records
+                WHERE import_id = ?
+                """,
+                (import_id,),
+            ).fetchone()
+            if approved is not None:
+                filename = approved["source_filename"] or ""
+                document = json.loads(approved["document_json"])
+                resolved_path = self._resolve_upload_path(
+                    import_id,
+                    filename,
+                    approved["original_path"],
+                    category=document.get("category"),
+                )
+                return {
+                    "import_id": import_id,
+                    "filename": filename,
+                    "doc_id": Path(filename).stem,
+                    "media_type": _guess_media_type(filename, approved["media_type"]),
+                    "original_path": str(resolved_path) if resolved_path else None,
+                    "title": document.get("title", Path(filename).stem),
+                    "record_key": approved["record_key"],
+                    "category": document.get("category", ""),
+                    "status": "approved",
+                    "url": f"/datasets/imports/{import_id}/file",
+                    "output_path": approved["output_path"],
+                    "document": document,
+                }
+            row = connection.execute(
+                """
+                SELECT id, filename, original_path, media_type, record_key,
+                       extracted_json, status
+                FROM dataset_imports
+                WHERE id = ? AND status != 'rejected'
+                """,
+                (import_id,),
+            ).fetchone()
+        if row is None:
+            return None
+        filename = row["filename"] or ""
+        document = json.loads(row["extracted_json"])
+        resolved_path = self._resolve_upload_path(
+            row["id"],
+            filename,
+            row["original_path"],
+            category=document.get("category"),
+        )
+        return {
+            "import_id": row["id"],
+            "filename": filename,
+            "doc_id": Path(filename).stem,
+            "media_type": _guess_media_type(filename, row["media_type"]),
+            "original_path": str(resolved_path) if resolved_path else None,
+            "title": document.get("title", Path(filename).stem),
+            "record_key": row["record_key"],
+            "category": document.get("category", ""),
+            "status": row["status"],
+            "url": f"/datasets/imports/{row['id']}/file",
+            "output_path": None,
+            "document": document,
         }
 
     def list_openable_files(self) -> list[dict]:
@@ -1243,7 +1468,7 @@ class ManualUploadStore:
             raise ValueError("category must contain letters or digits")
         source_stem = Path(self._safe_filename(source_filename)).stem
         filename = f"{source_stem or 'upload'}.txt"
-        output_dir = self.dataset_dir / "record" / category
+        output_dir = self.dataset_dir / "records" / category
         output_dir.mkdir(parents=True, exist_ok=True)
         return output_dir / filename
 
@@ -1303,6 +1528,24 @@ class ManualUploadStore:
                 """,
                 (str(expected_path), approved["record_key"]),
             )
+
+        legacy_record_root = self.dataset_dir / "record"
+        if legacy_record_root.is_dir():
+            for directory in sorted(
+                (entry for entry in legacy_record_root.rglob("*") if entry.is_dir()),
+                key=lambda path: len(path.parts),
+                reverse=True,
+            ):
+                try:
+                    if not any(directory.iterdir()):
+                        directory.rmdir()
+                except OSError:
+                    continue
+            try:
+                if not any(legacy_record_root.iterdir()):
+                    legacy_record_root.rmdir()
+            except OSError:
+                pass
 
     def _migrate_upload_paths(self, connection: sqlite3.Connection) -> None:
         rows = connection.execute(
@@ -1578,13 +1821,13 @@ def _utc_now() -> str:
 
 
 def optimize_local_storage() -> dict:
-    """Compact upload/chat storage and enable NTFS compression on record/ on Windows."""
+    """Compact upload/chat storage and enable NTFS compression on records/ on Windows."""
     from src.api import chat_history
 
     upload_result = ManualUploadStore().compact_storage()
     chat_before, chat_after = chat_history.compact()
     ntfs_compressed = False
-    record_dir = DATASET_DIR / "record"
+    record_dir = DATASET_DIR / "records"
     if os.name == "nt" and record_dir.exists():
         try:
             proc = subprocess.run(
@@ -1620,6 +1863,6 @@ if __name__ == "__main__":
         f"{summary['chat_db_bytes_after'] / 1024:.1f} KB"
     )
     print(
-        f"NTFS compression on data/dataset/record: "
+        f"NTFS compression on data/dataset/records: "
         f"{'enabled' if summary['ntfs_compressed_record_dir'] else 'skipped'}"
     )

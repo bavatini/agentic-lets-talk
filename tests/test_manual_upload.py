@@ -495,7 +495,7 @@ class ManualUploadStoreTests(unittest.TestCase):
             self.assertIn(
                 "20 days",
                 (
-                    root / "dataset" / "record" / "hr" / "leave-policy.txt"
+                    root / "dataset" / "records" / "hr" / "leave-policy.txt"
                 ).read_text(encoding="utf-8"),
             )
 
@@ -512,7 +512,7 @@ class ManualUploadStoreTests(unittest.TestCase):
             )
             updated = store.review(second["id"], "approve", "HR-002")
             self.assertEqual(updated["status"], "approved")
-            promoted = list((root / "dataset" / "record" / "hr").glob("*.txt"))
+            promoted = list((root / "dataset" / "records" / "hr").glob("*.txt"))
             self.assertEqual(len(promoted), 1)
             self.assertEqual(promoted[0].name, "leave-policy-v2.txt")
             self.assertIn("25 days", promoted[0].read_text(encoding="utf-8"))
@@ -547,7 +547,7 @@ class ManualUploadStoreTests(unittest.TestCase):
 
             self.assertIn(
                 "First policy.",
-                (root / "dataset" / "record" / "hr" / "policy.txt").read_text(
+                (root / "dataset" / "records" / "hr" / "policy.txt").read_text(
                     encoding="utf-8"
                 ),
             )
@@ -572,7 +572,7 @@ class ManualUploadStoreTests(unittest.TestCase):
             legacy_path = root / "dataset" / "hr" / "hr-42-legacy123.txt"
             legacy_path.parent.mkdir(parents=True)
             os.replace(
-                root / "dataset" / "record" / "hr" / "Company Profile.txt",
+                root / "dataset" / "records" / "hr" / "Company Profile.txt",
                 legacy_path,
             )
             connection = sqlite3.connect(paths[0])
@@ -592,7 +592,7 @@ class ManualUploadStoreTests(unittest.TestCase):
             ManualUploadStore(*paths)
 
             migrated_path = (
-                root / "dataset" / "record" / "hr" / "Company Profile.txt"
+                root / "dataset" / "records" / "hr" / "Company Profile.txt"
             )
             self.assertTrue(migrated_path.exists())
             self.assertFalse(legacy_path.exists())
@@ -660,6 +660,40 @@ class ManualUploadStoreTests(unittest.TestCase):
             finally:
                 connection.close()
             self.assertEqual(repaired_path, str(migrated_path))
+
+            legacy_record_path = (
+                root / "dataset" / "record" / "hr" / "Company Profile.txt"
+            )
+            legacy_record_path.parent.mkdir(parents=True, exist_ok=True)
+            os.replace(migrated_path, legacy_record_path)
+            connection = sqlite3.connect(paths[0])
+            try:
+                connection.execute(
+                    """
+                    UPDATE approved_dataset_records
+                    SET output_path = ?
+                    WHERE record_key = ?
+                    """,
+                    (str(legacy_record_path), "HR-42"),
+                )
+                connection.commit()
+            finally:
+                connection.close()
+
+            ManualUploadStore(*paths)
+            self.assertTrue(migrated_path.exists())
+            self.assertFalse(legacy_record_path.exists())
+            self.assertFalse((root / "dataset" / "record").exists())
+            connection = sqlite3.connect(paths[0])
+            try:
+                final_path = connection.execute(
+                    "SELECT output_path FROM approved_dataset_records "
+                    "WHERE record_key = ?",
+                    ("HR-42",),
+                ).fetchone()[0]
+            finally:
+                connection.close()
+            self.assertEqual(final_path, str(migrated_path))
 
     def test_sql_tool_only_answers_allowlisted_operational_questions(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -864,7 +898,7 @@ class ManualUploadStoreTests(unittest.TestCase):
             legacy_file = legacy_dir / "sample.pdf"
             legacy_file.write_bytes(b"%PDF-1.4 legacy")
 
-            output_dir = root / "dataset" / "record" / "finance-group"
+            output_dir = root / "dataset" / "records" / "finance-group"
             output_dir.mkdir(parents=True)
             output_file = output_dir / "sample.txt"
             output_file.write_text("# Sample\n", encoding="utf-8")
@@ -2197,7 +2231,7 @@ class OpenUploadedFileTests(unittest.TestCase):
                 root / "dataset",
                 root / "audit.jsonl",
             )
-            (root / "dataset" / "record" / "dailywarmups-1").mkdir(parents=True)
+            (root / "dataset" / "records" / "dailywarmups-1").mkdir(parents=True)
             staged = store.create_import(
                 "notes.pdf",
                 b"%PDF-1.4 notes",
@@ -2423,7 +2457,7 @@ class MultiFileUploadApiTests(unittest.TestCase):
                 store.review(staged["id"], "approve", "reviewer-1")
                 category_slug = saved["extracted"]["category"]
                 dataset_text = (
-                    root / "dataset" / "record" / category_slug / "policy.txt"
+                    root / "dataset" / "records" / category_slug / "policy.txt"
                 ).read_text(encoding="utf-8")
                 self.assertIn("# Updated Title", dataset_text)
                 self.assertIn("Updated summary text.", dataset_text)
@@ -2922,7 +2956,7 @@ class DuplicateUploadHandlingTests(unittest.TestCase):
                 "draft2.pdf", b"%PDF-1.4 v3", self._doc("REC-1", "Draft v3", "Updated body")
             )
             store.review(third["id"], "approve", "reviewer-2")
-            text = (root / "dataset" / "record" / "hr" / "draft2.txt").read_text(
+            text = (root / "dataset" / "records" / "hr" / "draft2.txt").read_text(
                 encoding="utf-8"
             )
             self.assertIn("Updated body", text)
@@ -3298,6 +3332,454 @@ class LargePdfChunkingTests(unittest.TestCase):
         self.assertTrue(req_entry["complete"].is_set())
         self.assertIn("timed out", req_entry["error"].lower())
         self.assertNotIn("HTTPConnectionPool", req_entry["error"])
+
+
+class LargeOpenFileCommandTests(unittest.TestCase):
+    def _make_store(self, root: Path) -> ManualUploadStore:
+        return ManualUploadStore(
+            root / "uploads.sqlite3",
+            root / "uploads",
+            root / "dataset",
+            root / "audit.jsonl",
+        )
+
+    def _make_pipeline(self, store: ManualUploadStore, chunks: list[dict] | None = None) -> RAGPipeline:
+        pipeline = RAGPipeline.__new__(RAGPipeline)
+        pipeline.upload_store = store
+        pipeline.gateway = Mock()
+        pipeline.refresh_knowledge = Mock()
+        pipeline.chunks = chunks or []
+        return pipeline
+
+    def _make_doc(
+        self,
+        record_key: str,
+        title: str,
+        category: str,
+        sections: list[dict],
+        summary: str = "",
+        effective_date: str | None = None,
+    ):
+        from src.agent.ingestion.ocr import ExtractedDatasetDocument, ExtractedSection
+
+        return ExtractedDatasetDocument(
+            record_key=record_key,
+            title=title,
+            category=category,
+            effective_date=effective_date,
+            summary=summary,
+            sections=[ExtractedSection(**s) for s in sections],
+            qa_pairs=[],
+        )
+
+    def test_parse_open_file_request_supports_modifiers_and_preserves_hyphens(self):
+        from src.agent.ingestion import parse_open_file_request
+
+        self.assertEqual(
+            parse_open_file_command("Open Great-Horned Owls"),
+            ("Great-Horned Owls", False),
+        )
+        self.assertEqual(
+            parse_open_file_request("Open Introduction-1.pdf"),
+            {
+                "target": "Introduction-1.pdf",
+                "explicit": False,
+                "full": False,
+                "section_index": None,
+                "section_range": None,
+                "section_query": None,
+                "part": None,
+                "language": "en",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("open the full document report-2025.pdf"),
+            {
+                "target": "report-2025.pdf",
+                "explicit": True,
+                "full": True,
+                "section_index": None,
+                "section_range": None,
+                "section_query": None,
+                "part": None,
+                "language": "en",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("read section 3 of file report.pdf"),
+            {
+                "target": "report.pdf",
+                "explicit": True,
+                "full": False,
+                "section_index": 3,
+                "section_range": None,
+                "section_query": None,
+                "part": None,
+                "language": "en",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("Open report.pdf — section 2 part 3"),
+            {
+                "target": "report.pdf",
+                "explicit": False,
+                "full": False,
+                "section_index": 2,
+                "section_range": None,
+                "section_query": None,
+                "part": 3,
+                "language": "en",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("Open report.pdf — sections 5-8"),
+            {
+                "target": "report.pdf",
+                "explicit": False,
+                "full": False,
+                "section_index": None,
+                "section_range": (5, 8),
+                "section_query": None,
+                "part": None,
+                "language": "en",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("Open report.pdf — part 2/4"),
+            {
+                "target": "report.pdf",
+                "explicit": False,
+                "full": False,
+                "section_index": None,
+                "section_range": None,
+                "section_query": None,
+                "part": 2,
+                "language": "en",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("Open report.pdf | Income Statement"),
+            {
+                "target": "report.pdf",
+                "explicit": False,
+                "full": False,
+                "section_index": None,
+                "section_range": None,
+                "section_query": "Income Statement",
+                "part": None,
+                "language": "en",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("Mở toàn bộ tài liệu Báo cáo-2025.pdf"),
+            {
+                "target": "Báo cáo-2025.pdf",
+                "explicit": True,
+                "full": True,
+                "section_index": None,
+                "section_range": None,
+                "section_query": None,
+                "part": None,
+                "language": "vi",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("Mở Báo cáo.pdf — mục 2 phần 1"),
+            {
+                "target": "Báo cáo.pdf",
+                "explicit": False,
+                "full": False,
+                "section_index": 2,
+                "section_range": None,
+                "section_query": None,
+                "part": 1,
+                "language": "vi",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("Mở mục 4 của Báo cáo.pdf"),
+            {
+                "target": "Báo cáo.pdf",
+                "explicit": False,
+                "full": False,
+                "section_index": 4,
+                "section_range": None,
+                "section_query": None,
+                "part": None,
+                "language": "vi",
+            },
+        )
+        self.assertEqual(
+            parse_open_file_request("Mở phần 2 của tài liệu Báo cáo.pdf"),
+            {
+                "target": "Báo cáo.pdf",
+                "explicit": True,
+                "full": False,
+                "section_index": None,
+                "section_range": None,
+                "section_query": None,
+                "part": 2,
+                "language": "vi",
+            },
+        )
+
+    def test_small_doc_returns_none_and_medium_large_doc_renders_verbatim(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = self._make_store(root)
+
+            small = store.create_import(
+                "ShortNote.pdf",
+                b"%PDF-1.4 short",
+                self._make_doc(
+                    "SHORT-1",
+                    "Short Note",
+                    "notes",
+                    [{"heading": "Overview", "content": "Brief text."}],
+                ),
+                media_type="application/pdf",
+            )
+            store.review(small["id"], "approve", "reviewer")
+
+            medium_content = "Line of detailed policy content.\n" * 240  # ~7.9 KB
+            medium = store.create_import(
+                "MediumPolicy.pdf",
+                b"%PDF-1.4 medium",
+                self._make_doc(
+                    "MED-1",
+                    "Medium Policy",
+                    "policy",
+                    [{"heading": "Policy Details", "content": medium_content.strip()}],
+                ),
+                media_type="application/pdf",
+            )
+            store.review(medium["id"], "approve", "reviewer")
+
+            pipeline = self._make_pipeline(store)
+            self.assertIsNone(pipeline._handle_large_open_command("Open ShortNote.pdf"))
+
+            med_res = pipeline._handle_large_open_command("Open MediumPolicy.pdf")
+            self.assertIsNotNone(med_res)
+            self.assertTrue(med_res["ok"])
+            self.assertTrue(med_res["fast_path"])
+            self.assertEqual(med_res["sources"], ["MediumPolicy"])
+            self.assertIn("Source: [MediumPolicy]", med_res["answer"])
+            self.assertIn("Policy Details", med_res["answer"])
+            self.assertIn("file_attachment", med_res)
+            self.assertEqual(med_res["clarification_options"], [])
+            pipeline.gateway.complete.assert_not_called()
+
+    def test_very_large_multisection_document_overview_section_range_part_and_vi(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = self._make_store(root)
+
+            sections = []
+            for idx in range(1, 9):
+                table = (
+                    "| Item | Code | Value |\n"
+                    "| --- | --- | --- |\n"
+                    + "\n".join(
+                        f"| Metric {idx}.{r} | M{idx}{r} | {1000 + r * 10} |"
+                        for r in range(1, 140)
+                    )
+                )
+                sections.append({"heading": f"Section {idx} Financials", "content": table})
+
+            staged = store.create_import(
+                "PNG_Annual_2025.pdf",
+                b"%PDF-1.4 large annual report",
+                self._make_doc(
+                    "PNG-2025",
+                    "PNG Annual Report 2025",
+                    "png-finance-2025",
+                    sections,
+                    summary="Audited consolidated financial statements for fiscal year 2025.",
+                    effective_date="2025-12-31",
+                ),
+                media_type="application/pdf",
+            )
+            store.review(staged["id"], "approve", "reviewer")
+            pipeline = self._make_pipeline(store)
+
+            # Overview
+            overview = pipeline._handle_large_open_command("Open PNG_Annual_2025.pdf")
+            self.assertIsNotNone(overview)
+            self.assertIn("Table of contents", overview["answer"])
+            self.assertIn("Audited consolidated financial statements", overview["answer"])
+            self.assertIn("2025-12-31", overview["answer"])
+            self.assertIn("Source: [PNG_Annual_2025]", overview["answer"])
+            self.assertIn("file_attachment", overview)
+            self.assertIn("PNG_Annual_2025", overview["source_links"])
+            self.assertEqual(len(overview["clarification_options"]), 6)
+            self.assertEqual(
+                overview["clarification_options"][0]["question"],
+                "Open PNG_Annual_2025.pdf — section 1",
+            )
+            self.assertEqual(
+                overview["clarification_options"][4]["question"],
+                "Open PNG_Annual_2025.pdf — sections 5-8",
+            )
+            self.assertEqual(
+                overview["clarification_options"][5]["question"],
+                "Open PNG_Annual_2025.pdf — part 1",
+            )
+
+            # Specific section
+            sec2 = pipeline._handle_large_open_command(
+                "Open PNG_Annual_2025.pdf — section 2"
+            )
+            self.assertIn("## Section 2 Financials", sec2["answer"])
+            self.assertIn("| Metric 2.1 | M21 | 1010 |", sec2["answer"])
+            self.assertIn("Source: [PNG_Annual_2025]", sec2["answer"])
+            self.assertNotIn("file_attachment", sec2)
+            nav_questions = {opt["question"] for opt in sec2["clarification_options"]}
+            self.assertIn("Open PNG_Annual_2025.pdf — section 3", nav_questions)
+            self.assertIn("Open PNG_Annual_2025.pdf — section 1", nav_questions)
+            self.assertIn("Open PNG_Annual_2025.pdf", nav_questions)
+
+            # Section range
+            rng = pipeline._handle_large_open_command(
+                "Open PNG_Annual_2025.pdf — sections 5-8"
+            )
+            self.assertIn("Sections 5–8 of 8", rng["answer"])
+            self.assertIn("Section 5 Financials", rng["answer"])
+            self.assertIn("Section 8 Financials", rng["answer"])
+            rng_questions = [opt["question"] for opt in rng["clarification_options"]]
+            self.assertIn("Open PNG_Annual_2025.pdf — section 5", rng_questions)
+            self.assertIn("Open PNG_Annual_2025.pdf — section 8", rng_questions)
+
+            # Paginated parts & full modifier
+            part1 = pipeline._handle_large_open_command("Open PNG_Annual_2025.pdf — part 1")
+            full_p1 = pipeline._handle_large_open_command("Open full PNG_Annual_2025.pdf")
+            self.assertIn("*Part 1 of ", part1["answer"])
+            self.assertEqual(part1["answer"], full_p1["answer"])
+            self.assertNotIn("file_attachment", part1)
+            self.assertIn(
+                "Open PNG_Annual_2025.pdf — part 2",
+                {opt["question"] for opt in part1["clarification_options"]},
+            )
+
+            # Vietnamese flow
+            vi_overview = pipeline._handle_large_open_command("Mở PNG_Annual_2025.pdf")
+            self.assertIn("Mục lục", vi_overview["answer"])
+            self.assertEqual(
+                vi_overview["clarification_options"][0]["question"],
+                "Mở PNG_Annual_2025.pdf — mục 1",
+            )
+            vi_sec2 = pipeline._handle_large_open_command(
+                "Mở PNG_Annual_2025.pdf — mục 2"
+            )
+            self.assertIn("## Section 2 Financials", vi_sec2["answer"])
+            self.assertIn("Mục 2/8", vi_sec2["answer"])
+            vi_part1 = pipeline._handle_large_open_command(
+                "Mở PNG_Annual_2025.pdf — phần 1"
+            )
+            self.assertIn("*Phần 1/", vi_part1["answer"])
+            pipeline.gateway.complete.assert_not_called()
+
+    def test_oversized_gfm_table_split_repeats_header_and_separator(self):
+        from src.agent.rag.pipeline import _split_large_markdown_block
+
+        header = "| Account | Code | Amount |\n| --- | --- | --- |"
+        rows = [
+            f"| Line item description number {i} | C{i:04d} | {i * 12345} |"
+            for i in range(1, 200)
+        ]
+        block = "## Balance Sheet\n\n" + header + "\n" + "\n".join(rows)
+        pages = _split_large_markdown_block(block, max_chars=2000)
+
+        self.assertGreater(len(pages), 2)
+        for page_idx, page in enumerate(pages):
+            self.assertIn("| Account | Code | Amount |", page, f"Missing header on page {page_idx + 1}")
+            self.assertIn("| --- | --- | --- |", page, f"Missing separator on page {page_idx + 1}")
+
+    def test_pending_upload_not_exposed_and_standalone_disk_txt_opens(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = self._make_store(root)
+
+            big_text = "Large content paragraph.\n\n" * 400
+            store.create_import(
+                "PendingReport.pdf",
+                b"%PDF-1.4 pending",
+                self._make_doc(
+                    "PEND-1",
+                    "Pending Report",
+                    "finance",
+                    [{"heading": "Draft", "content": big_text.strip()}],
+                ),
+                media_type="application/pdf",
+            )
+
+            txt_path = root / "StandaloneGuide.txt"
+            txt_body = (
+                "# Standalone Guide\n\n"
+                "Record: GUIDE-1\n"
+                "Category: guides\n\n"
+                "## Summary\n\nComplete standalone guide.\n\n"
+                "## Chapter 1\n\n" + ("Detailed chapter one text.\n\n" * 400)
+            )
+            txt_path.write_text(txt_body, encoding="utf-8")
+
+            chunks = [
+                {
+                    "text": "Detailed chapter one text.",
+                    "doc_id": "StandaloneGuide",
+                    "category": "guides",
+                    "section": "Chapter 1",
+                    "chunk_idx": 0,
+                    "filepath": str(txt_path),
+                }
+            ]
+            pipeline = self._make_pipeline(store, chunks=chunks)
+
+            self.assertIsNone(pipeline._handle_large_open_command("Open PendingReport.pdf"))
+
+            standalone = pipeline._handle_large_open_command("Open StandaloneGuide")
+            self.assertIsNotNone(standalone)
+            self.assertIn("Standalone Guide", standalone["answer"])
+            self.assertNotIn("Record: GUIDE-1", standalone["answer"])
+            self.assertNotIn("Category: guides", standalone["answer"])
+            self.assertIn("Source: [StandaloneGuide]", standalone["answer"])
+            self.assertNotIn("file_attachment", standalone)
+
+    def test_render_file_attachment_truncates_large_text_and_handles_absolute_url(self):
+        from src.frontend.components import chat as chat_component
+
+        large_text = "A" * (chat_component.MAX_INLINE_TEXT_PREVIEW_CHARS + 500)
+        fake_resp = Mock()
+        fake_resp.text = large_text
+        fake_resp.raise_for_status = Mock()
+
+        class _FakeExpander:
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *_):
+                return False
+
+        with patch("src.frontend.components.chat.requests.get", return_value=fake_resp) as get_mock, \
+             patch.object(chat_component.st, "link_button") as link_mock, \
+             patch.object(chat_component.st, "expander", return_value=_FakeExpander()) as exp_mock, \
+             patch.object(chat_component.st, "code") as code_mock, \
+             patch.object(chat_component.st, "caption") as caption_mock:
+            chat_component._render_file_attachment(
+                {
+                    "url": "https://example.com/files/big.txt",
+                    "filename": "big.txt",
+                    "media_type": "text/plain",
+                }
+            )
+
+        get_mock.assert_called_once_with("https://example.com/files/big.txt", timeout=30)
+        link_mock.assert_called_once_with(
+            "Open big.txt in new tab", "https://example.com/files/big.txt"
+        )
+        exp_mock.assert_called_once()
+        rendered_text = code_mock.call_args.args[0]
+        self.assertEqual(len(rendered_text), chat_component.MAX_INLINE_TEXT_PREVIEW_CHARS)
+        caption_mock.assert_called_once()
 
 
 if __name__ == "__main__":

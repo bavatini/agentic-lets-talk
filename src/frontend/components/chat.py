@@ -25,6 +25,7 @@ from src.frontend.components.ui import (
 )
 
 QUERY_TIMEOUT_SECONDS = 180
+MAX_INLINE_TEXT_PREVIEW_CHARS = 12_000
 
 
 def render_response_header(latency_ms: int) -> None:
@@ -469,7 +470,12 @@ def render_user_question(content: str) -> None:
 def _render_file_attachment(attachment: dict) -> None:
     if not attachment or not attachment.get("url"):
         return
-    file_url = f"{API_URL}{attachment['url']}"
+    raw_url = str(attachment["url"])
+    file_url = (
+        raw_url
+        if raw_url.startswith(("http://", "https://"))
+        else f"{API_URL}{raw_url}"
+    )
     filename = attachment.get("filename", "document")
     media_type = attachment.get("media_type", "")
     st.link_button(f"Open {filename} in new tab", file_url)
@@ -485,11 +491,28 @@ def _render_file_attachment(attachment: dict) -> None:
         except requests.RequestException:
             st.warning(f"Unable to preview {filename}. Use the link above to open it.")
             return
-        if media_type == "text/markdown" or filename.lower().endswith(".md"):
-            st.markdown(text_content)
+        truncated = len(text_content) > MAX_INLINE_TEXT_PREVIEW_CHARS
+        display_text = (
+            text_content[:MAX_INLINE_TEXT_PREVIEW_CHARS] if truncated else text_content
+        )
+
+        def _render_text_body() -> None:
+            if media_type == "text/markdown" or filename.lower().endswith(".md"):
+                st.markdown(display_text)
+            else:
+                language = "csv" if filename.lower().endswith(".csv") else "text"
+                st.code(display_text, language=language)
+            if truncated:
+                st.caption(
+                    f"Preview truncated to {MAX_INLINE_TEXT_PREVIEW_CHARS:,} characters. "
+                    f"Use the link above to open {filename} in full."
+                )
+
+        if truncated:
+            with st.expander(f"Preview {filename}", expanded=False):
+                _render_text_body()
         else:
-            language = "csv" if filename.lower().endswith(".csv") else "text"
-            st.code(text_content, language=language)
+            _render_text_body()
 
 
 def _render_clarification_options(options: list[dict], message_index: int) -> None:
@@ -531,7 +554,7 @@ def _render_answer(data: dict) -> None:
             speakable_text,
             empty_source_label=empty_source_label,
         )
-        if not clarification_options:
+        if not clarification_options or source_items:
             render_confidence(data["confidence"])
     meta = {
         "sources": data["sources"],
@@ -740,7 +763,7 @@ def _render_messages() -> None:
                     speakable_text,
                     empty_source_label=empty_source_label,
                 )
-                if metadata and not clarification_options:
+                if metadata and (not clarification_options or source_items):
                     render_confidence(metadata.get("confidence", 0))
     if st.session_state.chat_error:
         with st.chat_message("assistant"):

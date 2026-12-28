@@ -339,21 +339,21 @@ Judge reason and confidence remain in the queue for audit. Rejected proposals re
 
 ### Execution Instructions
 
-1. Configure the provider values in `.env`.
+**Step 1.** Configure the provider values in `.env`.
 
-2. Build or refresh the persistent index:
+**Step 2.** Build or refresh the persistent index:
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.agent.rag.indexer
 ```
 
-3. Run the retrieval and answer evaluation workflow:
+**Step 3.** Run the retrieval and answer evaluation workflow
 
 ```powershell
 .\.venv\Scripts\python.exe -m src.agent.evaluation.runner
 ```
 
-4. Start the production API and UI:
+**Step 4.** Start the production API and UI
 
 ```powershell
 .\.venv\Scripts\python.exe main.py

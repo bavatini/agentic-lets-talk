@@ -10,6 +10,7 @@ from pathlib import Path
 
 DATABASE_PATH = Path(__file__).resolve().parents[2] / "data" / "chat_history.sqlite3"
 DEFAULT_SPECIALIST_ID = "general"
+MAX_CHAT_TITLE_LENGTH = 120
 
 
 def _connect(database_path: Path | None = None):
@@ -144,6 +145,24 @@ def get_chat(chat_id: str, database_path: Path | None = None) -> dict | None:
         "specialist_id": specialist_id,
         "message_count": message_count,
     }
+
+
+def update_chat_title(
+    chat_id: str,
+    title: str,
+    database_path: Path | None = None,
+) -> str | None:
+    """Update a chat's title without changing updated_at; return normalized title or None."""
+    clean_title = " ".join(str(title or "").split())[:MAX_CHAT_TITLE_LENGTH]
+    db_path = Path(database_path) if database_path is not None else DATABASE_PATH
+    if not chat_id or not clean_title or not db_path.exists():
+        return None
+    with closing(_connect(db_path)) as connection, connection:
+        cursor = connection.execute(
+            "UPDATE chats SET title = ? WHERE id = ?",
+            (clean_title, chat_id),
+        )
+    return clean_title if cursor.rowcount > 0 else None
 
 
 def get_chat_specialist(chat_id: str) -> str | None:

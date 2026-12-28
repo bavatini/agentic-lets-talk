@@ -31,6 +31,8 @@ def initialize_state() -> None:
         "selected_specialist_id": "general",
         "selected_specialist_label": "General Assistant",
         "specialist_menu_open": False,
+        "editing_chat_id": None,
+        "editing_chat_error": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:

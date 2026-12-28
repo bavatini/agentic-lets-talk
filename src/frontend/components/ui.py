@@ -605,6 +605,37 @@ def build_browser_bridge_script(api_url: str = API_URL) -> str:
                 button.setAttribute('title', specialistLabel);
             }
         });
+        doc.querySelectorAll('[class*="st-key-edit_title_"] button').forEach(button => {
+            if (button.getAttribute('aria-label') !== 'Edit conversation title') {
+                button.setAttribute('aria-label', 'Edit conversation title');
+            }
+            if (button.getAttribute('title') !== 'Edit conversation title') {
+                button.setAttribute('title', 'Edit conversation title');
+            }
+        });
+        doc.querySelectorAll('[class*="st-key-save_title_"] button').forEach(button => {
+            if (button.getAttribute('aria-label') !== 'Save title') {
+                button.setAttribute('aria-label', 'Save title');
+            }
+            if (button.getAttribute('title') !== 'Save title') {
+                button.setAttribute('title', 'Save title');
+            }
+        });
+        doc.querySelectorAll('[class*="st-key-cancel_title_"] button').forEach(button => {
+            if (button.getAttribute('aria-label') !== 'Cancel') {
+                button.setAttribute('aria-label', 'Cancel');
+            }
+            if (button.getAttribute('title') !== 'Cancel') {
+                button.setAttribute('title', 'Cancel');
+            }
+        });
+        doc.querySelectorAll('[class*="st-key-rename_input_"] input').forEach(input => {
+            if (input.dataset.autoFocused !== '1') {
+                input.dataset.autoFocused = '1';
+                input.focus();
+                input.select();
+            }
+        });
     }
 
     function applyTheme(theme) {
@@ -643,7 +674,7 @@ def build_browser_bridge_script(api_url: str = API_URL) -> str:
     doc.body.dataset.bavatiniThemeToggleBound = 'true';
 
     const SPECIALIST_INSIDE_SELECTOR = '.st-key-specialist_selector_menu, .st-key-specialist_selector_toolbar';
-    const SPECIALIST_SELF_CLOSING_SELECTOR = '.st-key-open_upload_popup, [class*="st-key-history_"], .st-key-new_chat';
+    const SPECIALIST_SELF_CLOSING_SELECTOR = '.st-key-open_upload_popup, [class*="st-key-history_"], [class*="st-key-edit_title_"], .st-key-new_chat';
 
     function closeSpecialistMenu() {
         const menu = doc.querySelector('.st-key-specialist_selector_menu');
@@ -699,6 +730,22 @@ def build_browser_bridge_script(api_url: str = API_URL) -> str:
     doc.addEventListener('pointerdown', win.__bavatiniSpecialistPointerHandler, true);
     doc.addEventListener('focusin', win.__bavatiniSpecialistFocusHandler, true);
     doc.addEventListener('keydown', win.__bavatiniSpecialistKeyHandler, true);
+
+    if (win.__bavatiniRenameKeyHandler) {
+        doc.removeEventListener('keydown', win.__bavatiniRenameKeyHandler, true);
+    }
+    win.__bavatiniRenameKeyHandler = (event) => {
+        if (event.key !== 'Escape') return;
+        const inputWrap = event.target?.closest?.('[class*="st-key-rename_input_"]');
+        if (!inputWrap) return;
+        const form = inputWrap.closest?.('[class*="st-key-rename_form_"]');
+        const cancelBtn = form?.querySelector?.('[class*="st-key-cancel_title_"] button');
+        if (!cancelBtn) return;
+        event.preventDefault();
+        event.stopPropagation();
+        cancelBtn.click();
+    };
+    doc.addEventListener('keydown', win.__bavatiniRenameKeyHandler, true);
 
     const TTS_BASE_SPEED = 0.9;
     const TTS_DEFAULT_SPEED = 0.9;
@@ -1517,6 +1564,37 @@ def render_browser_bridge() -> None:
                         button.setAttribute('title', specialistLabel);
                     }
                 });
+                doc.querySelectorAll('[class*="st-key-edit_title_"] button').forEach(button => {
+                    if (button.getAttribute('aria-label') !== 'Edit conversation title') {
+                        button.setAttribute('aria-label', 'Edit conversation title');
+                    }
+                    if (button.getAttribute('title') !== 'Edit conversation title') {
+                        button.setAttribute('title', 'Edit conversation title');
+                    }
+                });
+                doc.querySelectorAll('[class*="st-key-save_title_"] button').forEach(button => {
+                    if (button.getAttribute('aria-label') !== 'Save title') {
+                        button.setAttribute('aria-label', 'Save title');
+                    }
+                    if (button.getAttribute('title') !== 'Save title') {
+                        button.setAttribute('title', 'Save title');
+                    }
+                });
+                doc.querySelectorAll('[class*="st-key-cancel_title_"] button').forEach(button => {
+                    if (button.getAttribute('aria-label') !== 'Cancel') {
+                        button.setAttribute('aria-label', 'Cancel');
+                    }
+                    if (button.getAttribute('title') !== 'Cancel') {
+                        button.setAttribute('title', 'Cancel');
+                    }
+                });
+                doc.querySelectorAll('[class*="st-key-rename_input_"] input').forEach(input => {
+                    if (input.dataset.autoFocused !== '1') {
+                        input.dataset.autoFocused = '1';
+                        input.focus();
+                        input.select();
+                    }
+                });
             }
             function applyTheme(theme) {
                 doc.documentElement.dataset.theme = theme;
@@ -1551,7 +1629,7 @@ def render_browser_bridge() -> None:
             );
             doc.body.dataset.bavatiniThemeToggleBound = 'true';
             const SPECIALIST_INSIDE_SELECTOR = '.st-key-specialist_selector_menu, .st-key-specialist_selector_toolbar';
-            const SPECIALIST_SELF_CLOSING_SELECTOR = '.st-key-open_upload_popup, [class*="st-key-history_"], .st-key-new_chat';
+            const SPECIALIST_SELF_CLOSING_SELECTOR = '.st-key-open_upload_popup, [class*="st-key-history_"], [class*="st-key-edit_title_"], .st-key-new_chat';
             function closeSpecialistMenu() {
                 const menu = doc.querySelector('.st-key-specialist_selector_menu');
                 if (!menu || menu.dataset.closing === '1') return;
@@ -1605,6 +1683,21 @@ def render_browser_bridge() -> None:
             doc.addEventListener('pointerdown', parentWin.__bavatiniSpecialistPointerHandler, true);
             doc.addEventListener('focusin', parentWin.__bavatiniSpecialistFocusHandler, true);
             doc.addEventListener('keydown', parentWin.__bavatiniSpecialistKeyHandler, true);
+            if (parentWin.__bavatiniRenameKeyHandler) {
+                doc.removeEventListener('keydown', parentWin.__bavatiniRenameKeyHandler, true);
+            }
+            parentWin.__bavatiniRenameKeyHandler = (event) => {
+                if (event.key !== 'Escape') return;
+                const inputWrap = event.target?.closest?.('[class*="st-key-rename_input_"]');
+                if (!inputWrap) return;
+                const form = inputWrap.closest?.('[class*="st-key-rename_form_"]');
+                const cancelBtn = form?.querySelector?.('[class*="st-key-cancel_title_"] button');
+                if (!cancelBtn) return;
+                event.preventDefault();
+                event.stopPropagation();
+                cancelBtn.click();
+            };
+            doc.addEventListener('keydown', parentWin.__bavatiniRenameKeyHandler, true);
             const TTS_BASE_SPEED = 0.9;
             const TTS_DEFAULT_SPEED = 0.9;
             const TTS_SPEED_STORAGE_KEY = 'bavatini-tts-speed-v2';

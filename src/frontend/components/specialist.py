@@ -82,6 +82,8 @@ def render_specialist_selector() -> None:
                     st.session_state.pending_question = None
                     st.session_state.pending_category = None
                     st.session_state.chat_error = None
+                    st.session_state.editing_chat_id = None
+                    st.session_state.editing_chat_error = None
                     st.query_params.pop("chat_id", None)
                     st.session_state.selected_specialist_id = option_id
                     st.session_state.selected_specialist_label = option_label

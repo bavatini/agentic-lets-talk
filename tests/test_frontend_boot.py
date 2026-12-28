@@ -171,6 +171,32 @@ class FrontendBootTests(unittest.TestCase):
         ):
             self.assertIn(token, script)
 
+    def test_chat_title_edit_css_and_bridge_script(self):
+        css = (ROOT / "src" / "frontend" / "styles" / "chatbot.css").read_text(
+            encoding="utf-8"
+        )
+        for token in (
+            '[class*="st-key-edit_title_"] button::before',
+            '[class*="st-key-save_title_"] button::before',
+            '[class*="st-key-cancel_title_"] button::before',
+            "mask-image: var(--icon-edit);",
+            "mask-image: var(--icon-reuse-check);",
+            "mask-image: var(--icon-close);",
+            '[class*="st-key-rename_input_"] [data-baseweb="input"]::before',
+            "content: none !important;",
+        ):
+            self.assertIn(token, css)
+
+        script = ui.build_browser_bridge_script()
+        for token in (
+            "Edit conversation title",
+            "Save title",
+            "__bavatiniRenameKeyHandler",
+            '[class*="st-key-rename_input_"]',
+            '[class*="st-key-cancel_title_"] button',
+        ):
+            self.assertIn(token, script)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -107,16 +107,23 @@ EXTRACTION_SCHEMA = {
 TEXT_MEDIA_TYPES = {"text/plain", "text/csv", "text/markdown"}
 MAX_TEXT_INPUT = 120_000
 _CORE_KEYS = {"record_key", "title", "sections", "qa_pairs", "summary"}
+_SPLIT_PART_FILENAME_PATTERN = re.compile(
+    r"\(Part\s+(\d+)\s+of\s+(\d+)(?:,\s*pp\.\s*[\d-]+)?\)\s*$",
+    flags=re.IGNORECASE,
+)
 _PDF_CHUNK_MAX_PAGES = 5
+_PDF_CHUNK_MAX_BYTES = 6 * 1024 * 1024
 _PDF_CHUNK_TRIGGER_PAGES = 6
 _PDF_CHUNK_TRIGGER_BYTES = 2 * 1024 * 1024
 _PDF_CHUNK_MAX_WORKERS = 3
 
 
 def _split_pdf_chunks(
-    content: bytes, max_pages: int = _PDF_CHUNK_MAX_PAGES
+    content: bytes,
+    max_pages: int = _PDF_CHUNK_MAX_PAGES,
+    max_bytes: int = _PDF_CHUNK_MAX_BYTES,
 ) -> list[tuple[int, int, bytes]] | None:
-    """Split a large or multi-page PDF into page-batch PDF byte chunks."""
+    """Split a large or multi-page PDF into size-bounded page-batch PDF chunks."""
     try:
         from pypdf import PdfReader, PdfWriter
     except ImportError:
@@ -131,16 +138,24 @@ def _split_pdf_chunks(
     )
     if not should_chunk:
         return None
-    step = max(1, max_pages)
-    chunks: list[tuple[int, int, bytes]] = []
-    for start_idx in range(0, total_pages, step):
-        end_idx = min(start_idx + step, total_pages)
+
+    def _serialize_range(start_idx: int, end_idx: int) -> list[tuple[int, int, bytes]]:
         writer = PdfWriter()
         for page_idx in range(start_idx, end_idx):
             writer.add_page(reader.pages[page_idx])
         buffer = io.BytesIO()
         writer.write(buffer)
-        chunks.append((start_idx + 1, end_idx, buffer.getvalue()))
+        chunk_bytes = buffer.getvalue()
+        if max_bytes > 0 and len(chunk_bytes) > max_bytes and (end_idx - start_idx) > 1:
+            mid = (start_idx + end_idx) // 2
+            return _serialize_range(start_idx, mid) + _serialize_range(mid, end_idx)
+        return [(start_idx + 1, end_idx, chunk_bytes)]
+
+    step = max(1, max_pages)
+    chunks: list[tuple[int, int, bytes]] = []
+    for start_idx in range(0, total_pages, step):
+        end_idx = min(start_idx + step, total_pages)
+        chunks.extend(_serialize_range(start_idx, end_idx))
     return chunks
 
 
@@ -490,6 +505,16 @@ def _normalize_extracted_payload(
     if not record_key:
         record_key = stem
     record_key = record_key[:200]
+    part_match = _SPLIT_PART_FILENAME_PATTERN.search(stem)
+    if part_match:
+        part_num, part_total = part_match.group(1), part_match.group(2)
+        if not re.search(
+            rf"\bpart\s+{re.escape(part_num)}\b",
+            record_key,
+            flags=re.IGNORECASE,
+        ):
+            part_tag = f" (Part {part_num} of {part_total})"
+            record_key = f"{record_key[: 200 - len(part_tag)].rstrip()}{part_tag}"
 
     title = _normalize_unicode(_coerce_text(payload.get("title"))) or record_key or stem
     title = title[:300]

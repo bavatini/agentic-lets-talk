@@ -48,7 +48,9 @@ from src.core.settings import (
     get_api_port,
     get_api_url,
     get_frontend_host,
+    get_frontend_max_upload_mb,
     get_frontend_url,
+    get_max_upload_mb,
     get_streamlit_port,
 )
 
@@ -73,8 +75,10 @@ if not llm_base_url or not llm_model:
 
 # ── Configuration ─────────────────────────────────────────────────────────────
 try:
-    API_PORT       = get_api_port()
-    STREAMLIT_PORT = get_streamlit_port()
+    API_PORT               = get_api_port()
+    STREAMLIT_PORT         = get_streamlit_port()
+    MAX_UPLOAD_MB          = get_max_upload_mb()
+    FRONTEND_MAX_UPLOAD_MB = get_frontend_max_upload_mb()
 except ValueError as exc:
     issue_logger.error("Invalid port configuration: %s", exc)
     print(f"\nERROR: {exc}")
@@ -138,6 +142,7 @@ def start_streamlit() -> subprocess.Popen:
         sys.executable, "-m", "streamlit", "run",
         str(project_dir / "src" / "frontend" / "index.py"),
         "--server.port", str(STREAMLIT_PORT),
+        "--server.maxUploadSize", str(FRONTEND_MAX_UPLOAD_MB),
         "--browser.serverAddress", FRONTEND_HOST,
         "--server.headless", "true",
         "--browser.gatherUsageStats", "false",

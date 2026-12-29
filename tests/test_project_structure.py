@@ -32,6 +32,8 @@ class ProjectStructureTests(unittest.TestCase):
             "STREAMLIT_PORT",
             "API_URL",
             "FRONTEND_URL",
+            "MAX_UPLOAD_MB",
+            "FRONTEND_MAX_UPLOAD_MB",
         }
         clean_env = {k: v for k, v in os.environ.items() if k not in managed_keys}
         with patch.dict("os.environ", clean_env, clear=True):
@@ -49,6 +51,8 @@ class ProjectStructureTests(unittest.TestCase):
                 "FRONTEND_HOST": "custom-ui",
                 "API_PORT": "8090",
                 "STREAMLIT_PORT": "8509",
+                "MAX_UPLOAD_MB": "80",
+                "FRONTEND_MAX_UPLOAD_MB": "300",
             },
             clear=False,
         ):
@@ -75,6 +79,33 @@ class ProjectStructureTests(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     settings.get_api_port()
 
+    def test_max_upload_mb_defaults_and_overrides(self):
+        clean_env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"MAX_UPLOAD_MB", "FRONTEND_MAX_UPLOAD_MB"}
+        }
+        with patch.dict("os.environ", clean_env, clear=True):
+            self.assertEqual(settings.get_max_upload_mb(), 50)
+            self.assertEqual(settings.get_frontend_max_upload_mb(), 200)
+        with patch.dict(
+            "os.environ",
+            {"MAX_UPLOAD_MB": "80", "FRONTEND_MAX_UPLOAD_MB": "300"},
+            clear=False,
+        ):
+            self.assertEqual(settings.get_max_upload_mb(), 80)
+            self.assertEqual(settings.get_frontend_max_upload_mb(), 300)
+        for bad_limit in ("0", "201", "abc"):
+            with patch.dict("os.environ", {"MAX_UPLOAD_MB": bad_limit}, clear=False):
+                with self.assertRaises(ValueError):
+                    settings.get_max_upload_mb()
+        for bad_fe_limit in ("0", "1001", "abc"):
+            with patch.dict(
+                "os.environ", {"FRONTEND_MAX_UPLOAD_MB": bad_fe_limit}, clear=False
+            ):
+                with self.assertRaises(ValueError):
+                    settings.get_frontend_max_upload_mb()
+
     def _run_main_with_env(self, overrides: dict[str, str]):
         managed_keys = {
             "API_HOST",
@@ -83,6 +114,8 @@ class ProjectStructureTests(unittest.TestCase):
             "STREAMLIT_PORT",
             "API_URL",
             "FRONTEND_URL",
+            "MAX_UPLOAD_MB",
+            "FRONTEND_MAX_UPLOAD_MB",
         }
         env = {k: v for k, v in os.environ.items() if k not in managed_keys}
         env.update(
@@ -129,6 +162,12 @@ class ProjectStructureTests(unittest.TestCase):
         )
         self.assertEqual(
             ui_cmd[
+                ui_cmd.index("--server.maxUploadSize") : ui_cmd.index("--server.maxUploadSize") + 2
+            ],
+            ["--server.maxUploadSize", "200"],
+        )
+        self.assertEqual(
+            ui_cmd[
                 ui_cmd.index("--browser.serverAddress") : ui_cmd.index("--browser.serverAddress") + 2
             ],
             ["--browser.serverAddress", "bavatini-lets-talk"],
@@ -143,6 +182,8 @@ class ProjectStructureTests(unittest.TestCase):
                 "FRONTEND_HOST": "custom-ui",
                 "API_PORT": "8090",
                 "STREAMLIT_PORT": "8509",
+                "MAX_UPLOAD_MB": "80",
+                "FRONTEND_MAX_UPLOAD_MB": "300",
             }
         )
 
@@ -154,6 +195,12 @@ class ProjectStructureTests(unittest.TestCase):
         self.assertEqual(
             ui_cmd[ui_cmd.index("--server.port") : ui_cmd.index("--server.port") + 2],
             ["--server.port", "8509"],
+        )
+        self.assertEqual(
+            ui_cmd[
+                ui_cmd.index("--server.maxUploadSize") : ui_cmd.index("--server.maxUploadSize") + 2
+            ],
+            ["--server.maxUploadSize", "300"],
         )
         self.assertEqual(
             ui_cmd[

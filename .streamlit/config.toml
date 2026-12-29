@@ -1,6 +1,9 @@
 [client]
 toolbarMode = "viewer"
 
+[server]
+maxUploadSize = 200
+
 [theme.light]
 backgroundColor = "#F4F2F8"
 secondaryBackgroundColor = "#FFFFFF"

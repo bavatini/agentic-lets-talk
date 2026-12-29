@@ -2,15 +2,18 @@
 
 import copy
 import getpass
+import io
 import math
 import threading
 import time
 import uuid
 from html import escape
+from pathlib import Path
 
 import requests
 import streamlit as st
 
+from src.core.settings import MAX_UPLOAD_BYTES, MAX_UPLOAD_MB
 from src.frontend.components.ui import API_URL, issue_logger, show_api_error
 
 
@@ -316,7 +319,7 @@ def _post_single_upload(
             f"{API_URL}/datasets/imports",
             files={"file": (file_name, file_bytes, file_type)},
             data={"category": upload_category},
-            timeout=600,
+            timeout=900,
         )
     except requests.RequestException as exc:
         issue_logger.error(
@@ -384,6 +387,106 @@ def _cleanup_cancelled_imports(import_ids: list[str], reviewer: str = "") -> int
     return len(unique_ids)
 
 
+_PDF_SPLIT_TARGET_RATIO = 0.92
+
+
+def _split_oversized_pdf_upload(
+    file_name: str,
+    file_bytes: bytes,
+    file_type: str,
+    max_bytes: int = MAX_UPLOAD_BYTES,
+    cancel_event: threading.Event | None = None,
+) -> tuple[list[dict], str | None]:
+    """Split PDFs exceeding max_bytes into valid page-range PDF parts."""
+    if len(file_bytes) <= max_bytes:
+        return [{"name": file_name, "type": file_type, "bytes": file_bytes}], None
+
+    limit_mb = max(1, max_bytes // (1024 * 1024))
+    is_pdf = (file_type or "").lower() == "application/pdf" or file_name.lower().endswith(".pdf")
+    if not is_pdf:
+        return (
+            [],
+            f"Exceeds the {limit_mb} MB limit. Only PDF files larger than {limit_mb} MB can be split automatically.",
+        )
+
+    try:
+        from pypdf import PdfReader, PdfWriter
+
+        reader = PdfReader(io.BytesIO(file_bytes))
+        total_pages = len(reader.pages)
+    except Exception:
+        return [], f"Unable to split PDF larger than {limit_mb} MB into parts."
+
+    if total_pages <= 1:
+        return (
+            [],
+            f"Single-page PDF exceeds the {limit_mb} MB limit and cannot be split by page.",
+        )
+
+    avg_page_bytes = max(1.0, len(file_bytes) / total_pages)
+    est_pages = max(
+        1,
+        min(
+            total_pages - 1,
+            int((max_bytes * _PDF_SPLIT_TARGET_RATIO) // avg_page_bytes),
+        ),
+    )
+
+    def _serialize_range(
+        start_idx: int, end_idx: int
+    ) -> tuple[list[tuple[int, int, bytes]], str | None]:
+        if cancel_event is not None and cancel_event.is_set():
+            return [], None
+        writer = PdfWriter()
+        for page_idx in range(start_idx, end_idx):
+            writer.add_page(reader.pages[page_idx])
+        buffer = io.BytesIO()
+        writer.write(buffer)
+        chunk_bytes = buffer.getvalue()
+        if len(chunk_bytes) > max_bytes:
+            if (end_idx - start_idx) > 1:
+                mid = (start_idx + end_idx) // 2
+                left, left_err = _serialize_range(start_idx, mid)
+                if left_err or (cancel_event is not None and cancel_event.is_set()):
+                    return [], left_err
+                right, right_err = _serialize_range(mid, end_idx)
+                if right_err or (cancel_event is not None and cancel_event.is_set()):
+                    return [], right_err
+                return left + right, None
+            return (
+                [],
+                f"Page {start_idx + 1} alone exceeds the {limit_mb} MB limit and cannot be split further.",
+            )
+        return [(start_idx + 1, end_idx, chunk_bytes)], None
+
+    raw_parts: list[tuple[int, int, bytes]] = []
+    for start_idx in range(0, total_pages, est_pages):
+        end_idx = min(start_idx + est_pages, total_pages)
+        range_parts, err = _serialize_range(start_idx, end_idx)
+        if cancel_event is not None and cancel_event.is_set():
+            return [], None
+        if err:
+            return [], err
+        raw_parts.extend(range_parts)
+
+    path = Path(file_name)
+    stem = path.stem or "document"
+    suffix = path.suffix or ".pdf"
+    total_parts = len(raw_parts)
+    if total_parts == 1:
+        return [{"name": file_name, "type": "application/pdf", "bytes": raw_parts[0][2]}], None
+
+    parts = [
+        {
+            "name": f"{stem} (Part {part_idx} of {total_parts}, pp. {start_p}-{end_p}){suffix}",
+            "type": "application/pdf",
+            "bytes": part_bytes,
+        }
+        for part_idx, (start_p, end_p, part_bytes) in enumerate(raw_parts, start=1)
+    ]
+    return parts, None
+
+
 def _extraction_worker(
     job_id: str,
     file_payloads: list[dict],
@@ -394,10 +497,38 @@ def _extraction_worker(
     job = store.get(job_id)
     if not job:
         return
-    total = len(file_payloads)
     session = job["session"]
     try:
-        for index, payload in enumerate(file_payloads, start=1):
+        expanded_payloads: list[dict] = []
+        for payload in file_payloads:
+            if job["cancelled"].is_set():
+                return
+            if len(payload["bytes"]) > MAX_UPLOAD_BYTES:
+                with job["lock"]:
+                    job["current_filename"] = (
+                        f"Splitting {payload['name']} into ≤{MAX_UPLOAD_MB} MB parts"
+                    )
+            parts, split_error = _split_oversized_pdf_upload(
+                payload["name"],
+                payload["bytes"],
+                payload["type"],
+                max_bytes=MAX_UPLOAD_BYTES,
+                cancel_event=job["cancelled"],
+            )
+            if job["cancelled"].is_set():
+                return
+            if split_error:
+                with job["lock"]:
+                    job["results"].append(
+                        {"filename": payload["name"], "error": split_error}
+                    )
+                continue
+            expanded_payloads.extend(parts)
+
+        total = len(expanded_payloads)
+        with job["lock"]:
+            job["total"] = max(1, total)
+        for index, payload in enumerate(expanded_payloads, start=1):
             if job["cancelled"].is_set():
                 break
             start_pct = int(round(((index - 1) / total) * 100)) if total > 0 else 0
@@ -569,7 +700,7 @@ def _render_extraction_progress() -> None:
         last_pct = int(job["last_pct"])
     start_pct = ((index - 1) / total) * 100.0
     end_pct = (index / total) * 100.0
-    tau = max(12.0, min(90.0, size_bytes / (150 * 1024)))
+    tau = max(12.0, min(180.0, size_bytes / (150 * 1024)))
     in_flight = min(0.95, 1.0 - math.exp(-(time.monotonic() - started_at) / tau))
     computed_pct = min(
         99, int(round(start_pct + (end_pct - start_pct) * in_flight))
@@ -646,7 +777,7 @@ def _extract_uploaded_files(
             worker = threading.Thread(target=_post_upload, daemon=True)
             started_at = time.monotonic()
             worker.start()
-            tau = max(12.0, min(90.0, len(file_bytes) / (150 * 1024)))
+            tau = max(12.0, min(180.0, len(file_bytes) / (150 * 1024)))
             while worker.is_alive():
                 worker.join(timeout=0.2)
                 if not worker.is_alive():
@@ -744,6 +875,10 @@ def _render_staging_form():
                 type=["png", "jpg", "jpeg", "pdf", "txt", "csv", "md"],
                 accept_multiple_files=True,
                 disabled=is_job_running,
+                help=(
+                    f"PDFs larger than {MAX_UPLOAD_MB} MB are automatically split "
+                    f"into ≤{MAX_UPLOAD_MB} MB page-range parts before extraction."
+                ),
                 key=f"dataset_upload_file_{file_nonce}",
             )
             or []

@@ -3794,6 +3794,180 @@ class LargePdfChunkingTests(unittest.TestCase):
         self.assertEqual(ranges, [(1, 5), (6, 10), (11, 12)])
         self.assertTrue(all(data.startswith(b"%PDF") for _, _, data in chunks))
 
+        # Tight max_bytes recursively subdivides multi-page batches down to single pages
+        tiny_chunks = _split_pdf_chunks(large_pdf, max_pages=5, max_bytes=1)
+        self.assertIsNotNone(tiny_chunks)
+        self.assertEqual(
+            [(start, end) for start, end, _ in tiny_chunks],
+            [(p, p) for p in range(1, 13)],
+        )
+
+    def test_stage_uploaded_file_enforces_dynamic_upload_limit(self):
+        import asyncio
+        from fastapi import HTTPException
+        from src.api.routers import datasets as datasets_router
+
+        class _SizedUpload:
+            filename = "report.pdf"
+            content_type = "application/pdf"
+
+            def __init__(self, payload: bytes):
+                self._payload = payload
+
+            async def read(self, size: int = -1):
+                return self._payload[:size] if size >= 0 else self._payload
+
+        with patch.object(datasets_router, "MAX_UPLOAD_BYTES", 1024 * 1024):
+            with self.assertRaises(HTTPException) as ctx:
+                asyncio.run(
+                    datasets_router._stage_uploaded_file(
+                        _SizedUpload(b"x" * (1024 * 1024 + 1)),
+                        "reports",
+                    )
+                )
+        self.assertEqual(ctx.exception.status_code, 413)
+        self.assertEqual(ctx.exception.detail, "The upload exceeds 1 MB.")
+        self.assertGreaterEqual(datasets_router.MAX_UPLOAD_BYTES, 50 * 1024 * 1024)
+
+    def test_split_oversized_pdf_upload_splits_by_pages_and_rejects_non_pdf(self):
+        from src.frontend.components.upload import _split_oversized_pdf_upload
+
+        small_pdf = self._make_pdf(2)
+        same_parts, same_err = _split_oversized_pdf_upload(
+            "small.pdf", small_pdf, "application/pdf", max_bytes=len(small_pdf) + 100
+        )
+        self.assertIsNone(same_err)
+        self.assertEqual(len(same_parts), 1)
+        self.assertEqual(same_parts[0]["name"], "small.pdf")
+
+        single_page = self._make_pdf(1)
+        large_pdf = self._make_pdf(10)
+        part_limit = len(single_page) + 400
+        if part_limit >= len(large_pdf):
+            part_limit = max(len(single_page) + 50, len(large_pdf) // 2)
+        parts, err = _split_oversized_pdf_upload(
+            "IMF-Annual-Report-2026.pdf",
+            large_pdf,
+            "application/pdf",
+            max_bytes=part_limit,
+        )
+        self.assertIsNone(err)
+        self.assertGreater(len(parts), 1)
+        for idx, part in enumerate(parts, start=1):
+            self.assertLessEqual(len(part["bytes"]), part_limit)
+            self.assertTrue(part["bytes"].startswith(b"%PDF"))
+            self.assertIn(f"(Part {idx} of {len(parts)}, pp. ", part["name"])
+            self.assertTrue(part["name"].endswith(".pdf"))
+
+        non_pdf_parts, non_pdf_err = _split_oversized_pdf_upload(
+            "scan.png", b"\x89PNG" * 100, "image/png", max_bytes=50
+        )
+        self.assertEqual(non_pdf_parts, [])
+        self.assertIn("Only PDF files", non_pdf_err)
+
+        one_page_parts, one_page_err = _split_oversized_pdf_upload(
+            "huge-page.pdf", single_page, "application/pdf", max_bytes=len(single_page) - 1
+        )
+        self.assertEqual(one_page_parts, [])
+        self.assertIn("Single-page PDF", one_page_err)
+
+    def test_extraction_worker_auto_splits_oversized_pdf_and_tracks_all_parts(self):
+        import threading
+        import time
+        from src.frontend.components import upload as upload_mod
+
+        single_page = self._make_pdf(1)
+        large_pdf = self._make_pdf(8)
+        part_limit = max(len(single_page) + 50, len(large_pdf) // 2)
+        job_id = "job-split-1"
+        job = {
+            "lock": threading.Lock(),
+            "cancelled": threading.Event(),
+            "complete": threading.Event(),
+            "session": Mock(),
+            "total": 1,
+            "current_index": 1,
+            "current_filename": "big.pdf",
+            "current_size": len(large_pdf),
+            "current_started_at": time.monotonic(),
+            "last_pct": 0,
+            "results": [],
+            "staged_import_ids": [],
+            "succeeded": False,
+        }
+        store = {job_id: job}
+        posted_names: list[str] = []
+
+        def _fake_post(name, content, media_type, category, session=None):
+            posted_names.append(name)
+            staged_id = f"imp-part-{len(posted_names)}"
+            return (
+                {"filename": name, "import_id": staged_id, "changes": []},
+                True,
+                staged_id,
+            )
+
+        with patch.object(
+            upload_mod, "MAX_UPLOAD_BYTES", part_limit
+        ), patch.object(
+            upload_mod, "_extraction_job_store", return_value=store
+        ), patch.object(
+            upload_mod, "_post_single_upload", side_effect=_fake_post
+        ):
+            upload_mod._extraction_worker(
+                job_id,
+                [{"name": "big.pdf", "type": "application/pdf", "bytes": large_pdf}],
+                "reports",
+                "tester",
+            )
+
+        self.assertGreater(len(posted_names), 1)
+        self.assertEqual(job["total"], len(posted_names))
+        self.assertEqual(len(job["staged_import_ids"]), len(posted_names))
+        self.assertTrue(all("(Part " in name for name in posted_names))
+        self.assertTrue(job["succeeded"])
+        self.assertTrue(job["complete"].is_set())
+
+    def test_ocr_appends_part_suffix_to_record_key_for_split_pdf_parts(self):
+        from src.documents.ocr import _normalize_extracted_payload
+
+        p1 = _normalize_extracted_payload(
+            {
+                "record_key": "IMF-2026",
+                "title": "Annual Report",
+                "summary": "",
+                "sections": [{"heading": "Intro", "content": "Part one"}],
+                "qa_pairs": [],
+            },
+            "IMF-Annual-Report-2026 (Part 1 of 3, pp. 1-40).pdf",
+            "imf",
+        )
+        p2 = _normalize_extracted_payload(
+            {
+                "record_key": "IMF-2026",
+                "title": "Annual Report",
+                "summary": "",
+                "sections": [{"heading": "Outlook", "content": "Part two"}],
+                "qa_pairs": [],
+            },
+            "IMF-Annual-Report-2026 (Part 2 of 3, pp. 41-80).pdf",
+            "imf",
+        )
+        already = _normalize_extracted_payload(
+            {
+                "record_key": "IMF-2026 (Part 1 of 3)",
+                "title": "Annual Report",
+                "summary": "",
+                "sections": [{"heading": "Intro", "content": "Part one"}],
+                "qa_pairs": [],
+            },
+            "IMF-Annual-Report-2026 (Part 1 of 3, pp. 1-40).pdf",
+            "imf",
+        )
+        self.assertEqual(p1["record_key"], "IMF-2026 (Part 1 of 3)")
+        self.assertEqual(p2["record_key"], "IMF-2026 (Part 2 of 3)")
+        self.assertEqual(already["record_key"], "IMF-2026 (Part 1 of 3)")
+
     def test_extract_dataset_document_chunks_merges_and_skips_empty_chunk(self):
         from src.agent.ingestion.ocr import extract_dataset_document
 

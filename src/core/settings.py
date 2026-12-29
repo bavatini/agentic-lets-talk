@@ -16,6 +16,8 @@ DEFAULT_FRONTEND_HOST = "bavatini-lets-talk"
 DEFAULT_API_BIND_HOST = "127.0.0.1"
 DEFAULT_API_PORT = 8001
 DEFAULT_STREAMLIT_PORT = 8501
+DEFAULT_MAX_UPLOAD_MB = 50
+DEFAULT_FRONTEND_MAX_UPLOAD_MB = 200
 
 
 def _parse_port(env_name: str, default: int) -> int:
@@ -55,6 +57,40 @@ def get_streamlit_port() -> int:
     return _parse_port("STREAMLIT_PORT", DEFAULT_STREAMLIT_PORT)
 
 
+def get_max_upload_mb() -> int:
+    raw = os.environ.get("MAX_UPLOAD_MB", "").strip()
+    if not raw:
+        return DEFAULT_MAX_UPLOAD_MB
+    try:
+        limit_mb = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"MAX_UPLOAD_MB must be an integer between 1 and 200, got {raw!r}"
+        ) from exc
+    if not (1 <= limit_mb <= 200):
+        raise ValueError(
+            f"MAX_UPLOAD_MB must be an integer between 1 and 200, got {raw!r}"
+        )
+    return limit_mb
+
+
+def get_frontend_max_upload_mb() -> int:
+    raw = os.environ.get("FRONTEND_MAX_UPLOAD_MB", "").strip()
+    if not raw:
+        return max(DEFAULT_FRONTEND_MAX_UPLOAD_MB, get_max_upload_mb())
+    try:
+        limit_mb = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"FRONTEND_MAX_UPLOAD_MB must be an integer between 1 and 1000, got {raw!r}"
+        ) from exc
+    if not (1 <= limit_mb <= 1000):
+        raise ValueError(
+            f"FRONTEND_MAX_UPLOAD_MB must be an integer between 1 and 1000, got {raw!r}"
+        )
+    return limit_mb
+
+
 def get_api_url() -> str:
     explicit = os.environ.get("API_URL", "").strip().rstrip("/")
     if explicit:
@@ -89,6 +125,9 @@ API_PORT = get_api_port()
 STREAMLIT_PORT = get_streamlit_port()
 API_URL = get_api_url()
 FRONTEND_URL = get_frontend_url()
+MAX_UPLOAD_MB = get_max_upload_mb()
+MAX_UPLOAD_BYTES = MAX_UPLOAD_MB * 1024 * 1024
+FRONTEND_MAX_UPLOAD_MB = get_frontend_max_upload_mb()
 
 DATA_DIR = BASE_DIR / "data"
 DATASET_DIR = DATA_DIR / "dataset"

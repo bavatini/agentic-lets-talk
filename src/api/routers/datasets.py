@@ -11,12 +11,12 @@ from fastapi.responses import FileResponse
 from openai import APIConnectionError, APIStatusError
 from pydantic import BaseModel, Field
 
+from src.core.settings import MAX_UPLOAD_BYTES
 from src.core.text_utils import fold_vietnamese
 from src.documents.ocr import ExtractedDatasetDocument, extract_dataset_document
 
 router = APIRouter()
 
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024
 ALLOWED_UPLOAD_TYPES = {
     "image/png",
     "image/jpeg",
@@ -108,7 +108,11 @@ async def _stage_uploaded_file(
     if not content:
         raise HTTPException(status_code=422, detail="The uploaded file is empty.")
     if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="The upload exceeds 15 MB.")
+        limit_mb = max(1, MAX_UPLOAD_BYTES // (1024 * 1024))
+        raise HTTPException(
+            status_code=413,
+            detail=f"The upload exceeds {limit_mb} MB.",
+        )
 
     if not allow_duplicate:
         content_sha256 = hashlib.sha256(content).hexdigest()

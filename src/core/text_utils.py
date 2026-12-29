@@ -52,3 +52,43 @@ def format_gfm_row(cells: list[str], width: int) -> str:
     if len(padded) < width:
         padded.extend([""] * (width - len(padded)))
     return "| " + " | ".join(padded) + " |"
+
+
+_UNORDERED_BULLET_LINE_PATTERN = re.compile(
+    r"^([ \t]*)(?:[•·∙◦▪▫‣●○■□]|\.)[ \t]+(?=\S)"
+)
+_FENCE_LINE_PATTERN = re.compile(r"^[ \t]{0,3}(`{3,}|~{3,})")
+
+
+def normalize_markdown_bullets(text: str) -> str:
+    """Convert dot/symbol unordered bullets to hyphen ('- '), skipping tables and code fences."""
+    if not text:
+        return text
+    lines = text.splitlines()
+    output: list[str] = []
+    fence_char = ""
+    fence_len = 0
+    for line in lines:
+        fence_match = _FENCE_LINE_PATTERN.match(line)
+        if fence_char:
+            output.append(line)
+            if fence_match:
+                marker = fence_match.group(1)
+                if marker[0] == fence_char and len(marker) >= fence_len:
+                    fence_char = ""
+                    fence_len = 0
+            continue
+        if fence_match:
+            marker = fence_match.group(1)
+            fence_char = marker[0]
+            fence_len = len(marker)
+            output.append(line)
+            continue
+        if line.lstrip().startswith("|"):
+            output.append(line)
+            continue
+        output.append(_UNORDERED_BULLET_LINE_PATTERN.sub(r"\1- ", line, count=1))
+    result = "\n".join(output)
+    if text.endswith("\n"):
+        result += "\n"
+    return result

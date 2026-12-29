@@ -16,6 +16,7 @@ from src.core.text_utils import (
     TABLE_SEP_CELL_PATTERN as _TABLE_SEP_CELL_PATTERN,
     format_gfm_row as _format_gfm_row,
     is_table_separator_row as _is_table_sep_row,
+    normalize_markdown_bullets,
     split_pipe_cells as _split_pipe_cells,
 )
 from src.documents.prompt_learner import load_extraction_prompt
@@ -179,7 +180,9 @@ def _merge_chunk_documents(
                 and merged_raw[-1]["heading"].strip().casefold() == heading.casefold()
             ):
                 combined = f"{merged_raw[-1]['content']}\n\n{content}"
-                merged_raw[-1]["content"] = _normalize_markdown_tables(combined)
+                merged_raw[-1]["content"] = normalize_markdown_bullets(
+                    _normalize_markdown_tables(combined)
+                )
             else:
                 merged_raw.append({"heading": heading, "content": content})
 
@@ -492,7 +495,9 @@ def _normalize_extracted_payload(
     title = title[:300]
 
     effective_date = _normalize_unicode(_coerce_text(payload.get("effective_date"))) or None
-    summary = _normalize_unicode(_coerce_text(payload.get("summary")))
+    summary = normalize_markdown_bullets(
+        _normalize_unicode(_coerce_text(payload.get("summary")))
+    )
 
     raw_qa_pairs = payload.get("qa_pairs")
     qa_pairs: list[dict] = []
@@ -531,7 +536,7 @@ def _normalize_extracted_payload(
             continue
         if not content:
             continue
-        content = _normalize_markdown_tables(content)
+        content = normalize_markdown_bullets(_normalize_markdown_tables(content))
         base_heading = heading[:200]
         chunks = _split_text_chunks(content, 20000)
         for part_idx, chunk in enumerate(chunks, start=1):

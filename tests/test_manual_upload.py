@@ -192,6 +192,101 @@ class ManualUploadOCRTests(unittest.TestCase):
         self.assertTrue(rendered.endswith("Question 1: Write your thoughts.\n"))
         self.assertNotIn("Answer:", rendered)
 
+    def test_bullet_normalization_in_prompt_extraction_and_rendering(self):
+        from src.core.text_utils import normalize_markdown_bullets
+        from src.documents.prompt_learner import load_extraction_prompt
+
+        _system, user_template, retry = load_extraction_prompt()
+        self.assertIn("List and bullet formatting rules:", user_template)
+        self.assertIn("hyphen (`- `)", user_template)
+        self.assertIn("Format unordered bullet items with `- ` instead of `.` or `•`.", retry)
+
+        sample = (
+            ". First dot bullet\n"
+            "  . Nested dot bullet\n"
+            "• Round bullet\n"
+            "· Middle dot bullet\n"
+            "◦ Hollow bullet\n"
+            "▪ Square bullet\n"
+            "1. Numbered item\n"
+            "a. Lettered item\n"
+            "... ellipsis stays\n"
+            ".env file stays\n"
+            ".5 decimal stays\n"
+            "| 1. | Table cell |\n"
+            "```text\n"
+            "• keep inside code fence\n"
+            ". keep inside code fence\n"
+            "```\n"
+        )
+        normalized = normalize_markdown_bullets(sample)
+        self.assertEqual(
+            normalized,
+            "- First dot bullet\n"
+            "  - Nested dot bullet\n"
+            "- Round bullet\n"
+            "- Middle dot bullet\n"
+            "- Hollow bullet\n"
+            "- Square bullet\n"
+            "1. Numbered item\n"
+            "a. Lettered item\n"
+            "... ellipsis stays\n"
+            ".env file stays\n"
+            ".5 decimal stays\n"
+            "| 1. | Table cell |\n"
+            "```text\n"
+            "• keep inside code fence\n"
+            ". keep inside code fence\n"
+            "```\n",
+        )
+
+        payload = {
+            "record_key": "BULLET-1",
+            "title": "Bullet Test",
+            "category": "hr",
+            "effective_date": None,
+            "summary": "• First summary point\n. Second summary point",
+            "sections": [
+                {
+                    "heading": "Items",
+                    "content": ". Alpha\n  • Sub item\n▪ Beta",
+                }
+            ],
+            "qa_pairs": [],
+        }
+        gateway = Mock()
+        gateway.complete.return_value = SimpleNamespace(
+            choices=[
+                SimpleNamespace(
+                    finish_reason="stop",
+                    message=SimpleNamespace(content=json.dumps(payload)),
+                )
+            ]
+        )
+        document = extract_dataset_document(
+            gateway, "bullets.txt", "text/plain", b"bullets", "hr"
+        )
+        self.assertEqual(
+            document.summary, "- First summary point\n- Second summary point"
+        )
+        self.assertEqual(
+            document.sections[0].content, "- Alpha\n  - Sub item\n- Beta"
+        )
+        rendered = render_dataset_document(
+            {
+                "record_key": "BULLET-2",
+                "title": "Legacy Record",
+                "category": "hr",
+                "summary": "• Summary bullet",
+                "sections": [
+                    {"heading": "Body", "content": ". Dot item\n• Round item"}
+                ],
+                "qa_pairs": [],
+            }
+        )
+        self.assertIn("- Summary bullet", rendered)
+        self.assertIn("- Dot item\n- Round item", rendered)
+
     def test_extraction_retries_with_json_object_fallback_after_invalid_first_attempt(self):
         valid_payload = {
             "record_key": "017 - Millipedes",

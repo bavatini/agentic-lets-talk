@@ -19,6 +19,7 @@ from src.core.text_utils import (
     fold_vietnamese as _fold_vietnamese,
     normalize_lookup as _normalize_lookup,
     normalize_lookup_folded as _normalize_lookup_folded,
+    normalize_markdown_bullets,
 )
 from src.documents.ocr import ExtractedDatasetDocument
 from src.documents.search import (
@@ -1965,9 +1966,15 @@ def render_dataset_document(document: dict) -> str:
     if document.get("effective_date"):
         lines.append(f"Effective date: {document['effective_date']}")
     if document.get("summary"):
-        lines.extend(["", "## Summary", document["summary"]])
+        lines.extend(["", "## Summary", normalize_markdown_bullets(document["summary"])])
     for section in document.get("sections", []):
-        lines.extend(["", f"## {section['heading']}", section["content"]])
+        lines.extend(
+            [
+                "",
+                f"## {section['heading']}",
+                normalize_markdown_bullets(section["content"]),
+            ]
+        )
     if document.get("qa_pairs"):
         lines.extend(["", "## Questions and answers"])
         index = 0

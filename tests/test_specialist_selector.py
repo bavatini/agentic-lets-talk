@@ -129,6 +129,7 @@ class SpecialistSelectorTests(unittest.TestCase):
             "Revenue trend?",
             category=None,
             specialist="Finance Assistant",
+            chat_id=None,
         )
 
     def test_app_specialist_menu_isolates_history_and_disables_inactive(self):
@@ -162,10 +163,11 @@ class SpecialistSelectorTests(unittest.TestCase):
 
         with patch("src.frontend.components.converse.requests.post", return_value=general_resp) as post:
             app.chat_input[0].set_value("General question").run()
-        self.assertEqual(
-            post.call_args.kwargs["json"],
-            {"question": "General question", "category": None},
-        )
+        general_payload = post.call_args.kwargs["json"]
+        self.assertEqual(general_payload["question"], "General question")
+        self.assertIsNone(general_payload["category"])
+        self.assertNotIn("specialist", general_payload)
+        self.assertTrue(general_payload.get("chat_id"))
         history_btns = [b for b in app.button if b.key.startswith("history_")]
         self.assertEqual(len(history_btns), 1)
         self.assertTrue(history_btns[0].disabled)
@@ -195,14 +197,11 @@ class SpecialistSelectorTests(unittest.TestCase):
         with patch("src.frontend.components.converse.requests.post", return_value=finance_resp) as post:
             app.chat_input[0].set_value("What is revenue?").run()
         self.assertFalse(app.exception)
-        self.assertEqual(
-            post.call_args.kwargs["json"],
-            {
-                "question": "What is revenue?",
-                "category": None,
-                "specialist": "Finance Assistant",
-            },
-        )
+        finance_payload = post.call_args.kwargs["json"]
+        self.assertEqual(finance_payload["question"], "What is revenue?")
+        self.assertIsNone(finance_payload["category"])
+        self.assertEqual(finance_payload["specialist"], "Finance Assistant")
+        self.assertTrue(finance_payload.get("chat_id"))
         finance_btns = [b for b in app.button if b.key.startswith("history_")]
         self.assertEqual(len(finance_btns), 1)
         self.assertTrue(finance_btns[0].disabled)

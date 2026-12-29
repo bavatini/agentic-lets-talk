@@ -41,13 +41,23 @@ class GenerationTests(unittest.TestCase):
         self.assertIsNone(moderate_input("How much does Pro cost?"))
 
     def test_common_conversation_bypasses_retrieval(self):
-        self.assertIn("Ask me", short_circuit_question("Hello!")["answer"])
+        greeting = short_circuit_question("Hello!")
+        self.assertTrue(greeting["fast_path"])
+        self.assertIn("Hello", greeting["answer"])
         self.assertIn("Goodbye", short_circuit_question("See you later!")["answer"])
         self.assertIn("one step at a time", short_circuit_question("I need motivation")["answer"])
         self.assertIn("one step at a time", short_circuit_question("I'm tired")["answer"])
         self.assertIn("missed what you needed", short_circuit_question("I am disappointed")["answer"])
         self.assertTrue(short_circuit_question("??")["fast_path"])
         self.assertIn("Let's Talk", short_circuit_question("Tell me a joke")["answer"])
+
+    def test_vietnamese_edge_cases_short_circuit(self):
+        for prompt in ("Xin chào", "Cảm ơn", "Tạm biệt", "Tôi cần động lực", "Tôi thất vọng"):
+            with self.subTest(prompt=prompt):
+                result = short_circuit_question(prompt)
+                self.assertIsNotNone(result)
+                self.assertTrue(result["fast_path"])
+                self.assertTrue(result["ok"])
 
     def test_validate_answer_requires_a_retrieved_source(self):
         self.assertTrue(validate_answer("Answer. Source: [pricing]", ["pricing"]))
@@ -132,6 +142,23 @@ class RetrieverTests(unittest.TestCase):
         results = Retriever(collection, encoder, reranker, chunks).retrieve("asdf qwer")
 
         self.assertEqual(results, [])
+
+    def test_retrieve_empty_corpus_returns_empty_without_crashing(self):
+        collection = Mock()
+        encoder = Mock()
+        reranker = Mock()
+        results = Retriever(collection, encoder, reranker, []).retrieve("anything")
+        self.assertEqual(results, [])
+        collection.query.assert_not_called()
+
+    def test_chunk_id_for_prevents_cross_category_collision(self):
+        from src.rag.indexer import chunk_id_for
+
+        id_faq = chunk_id_for({"category": "faq", "doc_id": "overview", "chunk_idx": 0})
+        id_rec = chunk_id_for({"category": "records", "doc_id": "overview", "chunk_idx": 0})
+        self.assertNotEqual(id_faq, id_rec)
+        self.assertEqual(id_faq, "faq/overview_0")
+        self.assertEqual(id_rec, "records/overview_0")
 
     def test_rrf_fuses_semantic_and_bm25_rankings(self):
         fused = reciprocal_rank_fusion(
@@ -218,6 +245,7 @@ class FeedbackTests(unittest.TestCase):
             self.assertEqual(apply_approved_policy_cases(queue_path, policy_path), 1)
             updated = json.loads(policy_path.read_text(encoding="utf-8"))
             self.assertIn(r"\bsecret\ value\b", updated["sensitive"]["patterns"])
+            self.assertEqual(updated["sensitive"]["answer"], "Safe response")
 
     def test_low_confidence_policy_proposal_is_not_approved(self):
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -351,6 +379,7 @@ class FeedbackTests(unittest.TestCase):
             self.assertEqual(
                 updated["farewells"]["answers"]["i am leaving"], "Take care."
             )
+            self.assertEqual(updated["farewells"]["answer"], "Old")
 
     def test_approved_corrections_are_exported_for_retrieval(self):
         with tempfile.TemporaryDirectory() as temp_dir:

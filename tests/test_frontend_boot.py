@@ -40,6 +40,10 @@ class FrontendBootTests(unittest.TestCase):
             self.assertIn("<title>Bavatini - Let's Talk</title>", light_html)
             self.assertNotIn("<title>Streamlit</title>", light_html)
             self.assertIn('id="bavatini-favicon"', light_html)
+            self.assertRegex(
+                light_html,
+                r'<link rel="modulepreload" href="\./static/js/FormSubmitContent\.[^"]+\.js" crossorigin />',
+            )
             self.assertIn('<html lang="en" data-theme="light">', light_html)
             self.assertIn('<body data-theme="light">', light_html)
 
@@ -184,6 +188,10 @@ class FrontendBootTests(unittest.TestCase):
             "mask-image: var(--icon-close);",
             '[class*="st-key-rename_input_"] [data-baseweb="input"]::before',
             "content: none !important;",
+            '[data-testid="stSidebar"] .st-key-chat_history_container [data-testid="stForm"]',
+            "height: auto !important;",
+            '[data-testid="stSidebar"] .st-key-chat_history_container [data-testid="stForm"] [data-testid="stAlert"]',
+            "display: none !important;",
         ):
             self.assertIn(token, css)
 
@@ -193,6 +201,7 @@ class FrontendBootTests(unittest.TestCase):
             "Save title",
             "__bavatiniRenameKeyHandler",
             '[class*="st-key-rename_input_"]',
+            '[class*="st-key-chat_edit_row_"], [data-testid="stForm"]',
             '[class*="st-key-cancel_title_"] button',
         ):
             self.assertIn(token, script)

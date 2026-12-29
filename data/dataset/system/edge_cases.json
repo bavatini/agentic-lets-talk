@@ -216,7 +216,7 @@
       "\\b(weather|forecast|sports score|stock price|lottery|horoscope)\\b",
       "\\b(tell me a joke|write a poem|compose a song)\\b"
     ],
-    "answer": "Mình có thể hỗ trợ bạn tính toán và giải các bài toán cơ bản. Bạn cần mình giúp bài toán nào không?",
+    "answer": "I can help with questions about Let's Talk documentation and features. What would you like to know?",
     "phrases": [
       "if you were created in 2026, you get the current year then subtract the created year, you are 1 year old",
       "how old are you",

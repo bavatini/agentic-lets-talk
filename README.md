@@ -31,32 +31,59 @@ lets-talk/
 │   └── tts_cache/                      <- Auto-created bounded TTS audio cache
 ├── notebooks/                          <- Optional exploration and learning notebooks
 ├── src/
-│   ├── agent/
-│   │   ├── models/                     <- LLM and local model clients
-│   │   ├── gateway/                    <- Provider and policy gateway
-│   │   ├── ingestion/                  <- OCR upload, approval, audit, and SQL tool
-│   │   ├── rag/                        <- Documents, retrieval, generation, prompts
-│   │   ├── evaluation/                 <- Executable RAG evaluation
-│   │   ├── observability/              <- Structured query logging
-│   │   ├── feedback/                   <- Human review workflows
-│   │   ├── settings.py                 <- Configuration and data paths
-│   │   ├── rag_engine.py               <- Engine facade
-│   │   └── issue_logging.py            <- Shared runtime logging
-│   ├── api/                            <- FastAPI backend, chat storage, and TTS service
-│   │   ├── conn.py                     <- HTTP endpoints (/query, /tts, /datasets/*, ...)
-│   │   ├── chat_history.py             <- SQLite chat persistence
-│   │   └── tts_service.py              <- Edge TTS provider and LRU disk cache
-│   └── frontend/                       <- Streamlit UI, styles, and assets
+│   ├── core/                           <- Cluster 1: Settings, logging, LLM/ML clients, gateway, text/table utils
+│   │   ├── settings.py                 <- Configuration, ports, bind host, CORS origins, data paths
+│   │   ├── issue_logging.py            <- Shared privacy-safe runtime logging
+│   │   ├── llm.py                      <- OpenAI-compatible LLM client factory
+│   │   ├── semantic.py                 <- Local embedding & reranker model factories
+│   │   ├── gateway.py                  <- AIGateway & resilient parse_json_object()
+│   │   └── text_utils.py               <- Shared VN diacritic folding & GFM table helpers
+│   ├── guardrails/                     <- Cluster 2: Policy guard, edge cases & judge-gated learning
+│   │   ├── input_guard.py              <- Deterministic pre-LLM moderation
+│   │   ├── edge_cases.py               <- EN/VI conversational fast paths & language ability
+│   │   ├── policy_learning.py          <- Judge-gated policy proposals (hashed, >= 0.95)
+│   │   └── edge_learning.py            <- Learn-it parser & judge-gated edge proposals (>= 0.90)
+│   ├── rag/                            <- Cluster 3: Knowledge & Hybrid RAG engine
+│   │   ├── documents.py                <- Section-aware cleaning, chunking & checksum
+│   │   ├── indexer.py                  <- Persistent ChromaDB + BM25 index (category-scoped IDs)
+│   │   ├── retriever.py                <- Hybrid BM25 + semantic RRF & reranking (empty-safe)
+│   │   ├── generation.py               <- Citation-validated generation & retry
+│   │   ├── pipeline.py                 <- Slim precedence router & specialist prompt builder
+│   │   ├── engine.py                   <- RAGEngine facade & singleton getter
+│   │   ├── feedback.py                 <- Review queue & approved correction export
+│   │   ├── observability.py            <- Structured query telemetry
+│   │   └── evaluation.py               <- Executable golden-set evaluation
+│   ├── documents/                      <- Cluster 4: Ingestion, OCR, search, reader & SQL tool
+│   │   ├── ocr.py                      <- Vision OCR, 5-page PDF chunking & GFM normalizer
+│   │   ├── store.py                    <- HITL SQLite staging, diffs, approval & cleanup
+│   │   ├── search.py                   <- EN/VI open-file parser & tiered accent-folded search
+│   │   ├── reader.py                   <- LLM-bypass large-doc reader & table-aware pagination
+│   │   ├── prompt_learner.py           <- Category-learned OCR prompt synthesis
+│   │   └── sql_tool.py                 <- Allowlisted aggregate COUNT(*) SQL tool
+│   ├── housekeeper/                    <- Cluster 5: Operations & safe retention
+│   │   ├── parser.py                   <- EN/VI housekeeper command parser & scopes
+│   │   ├── formatters.py               <- Localized Markdown report/preview formatters
+│   │   └── service.py                  <- Two-step retention executor & non-destructive VACUUM
+│   ├── agent/                          <- Backward-compatible module aliases to the clusters above
+│   ├── api/                            <- Cluster 6a: FastAPI gateway, routers, chat DB & TTS
+│   │   ├── conn.py                     <- App composition, lifespan, tight CORS & middleware
+│   │   ├── routers/                    <- Domain APIRouters (query, datasets, housekeeper, tts)
+│   │   ├── chat_history.py             <- SQLite chat persistence (ON DELETE CASCADE)
+│   │   └── tts_service.py              <- Edge TTS provider & bounded LRU disk cache
+│   └── frontend/                       <- Cluster 6b: Starlette-wrapped Streamlit UI
 │       ├── assets/                     <- Logos, wordmarks, favicons, and icons
 │       ├── styles/
 │       │   └── converse.css            <- Light/dark theme and responsive styles
 │       ├── components/
+│       │   ├── bridge.py               <- Single-source host/iframe JS bridge generator
 │       │   ├── converse.py             <- Chat, welcome, TTS controls, and async requests
-│       │   ├── sidebar.py              <- Conversations and theme control
+│       │   ├── sidebar.py              <- Conversations, inline rename, and theme control
+│       │   ├── specialist.py           <- Multi-specialist selector & history isolation
 │       │   ├── upload.py               <- OCR upload, inline edit, and approval drawer
 │       │   ├── state.py                <- Session and chat persistence
-│       │   └── ui.py                   <- Shared assets and browser bridge
-│       └── index.py                    <- Component composition entry point
+│       │   └── ui.py                   <- Shared assets, ASGI boot HTML & shell helpers
+│       ├── app.py                      <- Pure Streamlit render entry point
+│       └── index.py                    <- Starlette ASGI boot entry point
 ├── tests/
 ├── .env.example
 ├── main.py                             <- START HERE — runs everything
@@ -288,96 +315,47 @@ Let's Talk includes built-in Text-to-Speech (TTS) powered by
   handled by the `language_ability` fast path in
   `data/dataset/system/edge_cases.json` and cite `text_to_speech`.
 
-### Technical Architecture Overview
+### Technical Architecture Overview (6 Functional Clusters)
 
 ```mermaid
 flowchart TB
-    subgraph L1["Layer 1 — Launcher & Frontend Shell"]
-        launcher["Dual-Process Launcher (main.py, settings.py)"]
-        asgi["ASGI Boot & Host JS Bridge (index.py, app.py, ui.py)"]
-        chat["Specialist & Chat Workspace (specialist, sidebar, state, converse)"]
-        uploadUI["OCR Upload & HITL Drawer (upload.py)"]
+    subgraph C6["Cluster 6 — Delivery Layer (src/api/, src/frontend/)"]
+        ui["Streamlit ASGI Shell + Single bridge.py + Workspace & Upload Drawer"]
+        routers["FastAPI conn.py (lifespan + tight CORS) + Routers (query, datasets, housekeeper, tts)"]
+        tts["tts_service.py & chat_history.py"]
+    end
+    subgraph C2["Cluster 2 — Guardrails & Fast Paths (src/guardrails/)"]
+        guard["input_guard · edge_cases (EN & VI) · policy_learning · edge_learning"]
+    end
+    subgraph C3["Cluster 3 — Knowledge & Hybrid RAG (src/rag/)"]
+        rag["documents · indexer (scoped IDs) · retriever (empty-safe) · generation · pipeline · engine · feedback · eval"]
+    end
+    subgraph C4["Cluster 4 — Documents & Large-Doc Reader (src/documents/)"]
+        docs["ocr · store · search · reader · prompt_learner · sql_tool"]
+    end
+    subgraph C5["Cluster 5 — Operations & Retention (src/housekeeper/)"]
+        hk["parser · formatters · service"]
+    end
+    subgraph C1["Cluster 1 — Core Platform & Shared Utils (src/core/)"]
+        core["settings · issue_logging · llm · semantic · gateway · text_utils"]
     end
 
-    subgraph L2["Layer 2 — FastAPI API Gateway (src/api/conn.py)"]
-        apiQ["POST /query, GET /health, GET /categories"]
-        apiHK["GET /housekeeper/audit, POST /housekeeper/clean"]
-        apiTTS["POST /tts"]
-        apiDS["/datasets/imports*, /file, /metrics, /audit"]
-    end
-
-    subgraph L3["Layer 3 — Core Functional Engines"]
-        policy["Policy Guard & Learn-It (input_guard.py)"]
-        hkSql["SQL Tool & Housekeeper (sql_tool.py, housekeeper.py)"]
-        openDoc["Large-Doc Verbatim Reader (store.py, pipeline.py)"]
-        edge["Conversational Short-Circuit (edge_cases.py)"]
-        ttsSvc["Multilingual TTS Service (tts_service.py)"]
-        rag["Hybrid RAG & Indexer (documents, indexer, retriever)"]
-        gen["Grounded Generation & AIGateway (generation, client)"]
-        learn["Self-Learning, Feedback & Eval (policy/edge_learning, review, runner)"]
-        ocr["Vision OCR & Prompt Learner (ocr.py, prompts.py)"]
-        upStore["HITL Upload Store (store.py)"]
-    end
-
-    subgraph L4["Layer 4 — External AI & Local ML Runtimes"]
-        ml["Local Semantic Models (bge-small-en, ms-marco)"]
-        llm["OpenAI-Compatible LLM & Vision API"]
-        edgeCloud["Microsoft Edge Neural TTS"]
-    end
-
-    subgraph L5["Layer 5 — Local Storage & Config (data/)"]
-        dbIdx["Vector & Chunk Store (chroma_db, chunks.pkl)"]
-        dbDS["Dataset & System JSON (faq, records, system)"]
-        dbChat["Chat History SQLite (chat_history.sqlite3)"]
-        dbLogs["JSONL Logs, issue.log & tts_cache"]
-        dbUp["Uploads SQLite, Originals & cooking Prompts"]
-    end
-
-    launcher -.->|"spawn + poll /health"| apiQ
-    launcher -.->|"spawn Streamlit"| asgi
-    asgi -->|"host DOM bridge"| chat
-    chat -->|"POST /query"| apiQ
-    chat -.->|"deleted_chat_ids"| apiHK
-    chat -->|"GET /file preview"| apiDS
-    asgi -->|"POST /tts"| apiTTS
-    uploadUI -->|"/datasets/imports*"| apiDS
-
-    apiQ --> policy
-    apiQ -.->|"log + review hook"| learn
-    apiHK --> hkSql
-    apiTTS --> ttsSvc
-    apiDS --> ocr
-    apiDS --> upStore
-
-    policy --> hkSql
-    hkSql --> openDoc
-    openDoc --> edge
-    policy --> rag
-    edge -.->|"miss"| rag
-    rag --> gen
-    gen -.->|"0-hit async"| learn
-    ocr --> upStore
-    upStore -.->|"refresh_knowledge()"| rag
-    openDoc --> upStore
-    hkSql -.->|"prune + reindex"| upStore
-    hkSql -.->|"reindex"| rag
-
-    rag --> ml
-    gen --> llm
-    learn -.->|"judge >= 0.95 / 0.90"| llm
-    ocr --> llm
-    ttsSvc --> edgeCloud
-
-    rag --> dbIdx
-    learn -.->|"apply rules & edits"| dbDS
-    gen -.->|"prompts"| dbDS
-    chat -.->|"persist"| dbChat
-    hkSql -.->|"audit / delete"| dbChat
-    hkSql -.->|"trim logs / cache"| dbLogs
-    learn --> dbLogs
-    ttsSvc --> dbLogs
-    upStore --> dbUp
-    upStore --> dbDS
+    ui --> routers
+    ui --> tts
+    routers --> guard
+    routers --> docs
+    routers --> hk
+    routers --> rag
+    routers --> tts
+    guard --> rag
+    docs --> rag
+    hk --> docs
+    hk --> rag
+    guard --> core
+    rag --> core
+    docs --> core
+    hk --> core
+    routers --> core
 ```
 
 | Responsibility | Python module |

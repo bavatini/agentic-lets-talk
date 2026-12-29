@@ -1,0 +1,130 @@
+"""Shared RAG configuration, server defaults, security origins, and data paths."""
+
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+BASE_DIR = Path(__file__).resolve().parents[2]
+load_dotenv(BASE_DIR / ".env")
+
+APP_NAME = "Let's Talk"
+APP_TAGLINE = "Intelligent Professional Assistant."
+
+DEFAULT_API_HOST = "bavatini-api"
+DEFAULT_FRONTEND_HOST = "bavatini-lets-talk"
+DEFAULT_API_BIND_HOST = "127.0.0.1"
+DEFAULT_API_PORT = 8001
+DEFAULT_STREAMLIT_PORT = 8501
+
+
+def _parse_port(env_name: str, default: int) -> int:
+    raw = os.environ.get(env_name, "").strip()
+    if not raw:
+        return default
+    try:
+        port = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"{env_name} must be an integer between 1 and 65535, got {raw!r}"
+        ) from exc
+    if not (1 <= port <= 65535):
+        raise ValueError(
+            f"{env_name} must be an integer between 1 and 65535, got {raw!r}"
+        )
+    return port
+
+
+def get_api_host() -> str:
+    return os.environ.get("API_HOST", "").strip() or DEFAULT_API_HOST
+
+
+def get_api_bind_host() -> str:
+    return os.environ.get("API_BIND_HOST", "").strip() or DEFAULT_API_BIND_HOST
+
+
+def get_frontend_host() -> str:
+    return os.environ.get("FRONTEND_HOST", "").strip() or DEFAULT_FRONTEND_HOST
+
+
+def get_api_port() -> int:
+    return _parse_port("API_PORT", DEFAULT_API_PORT)
+
+
+def get_streamlit_port() -> int:
+    return _parse_port("STREAMLIT_PORT", DEFAULT_STREAMLIT_PORT)
+
+
+def get_api_url() -> str:
+    explicit = os.environ.get("API_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    return f"http://{get_api_host()}:{get_api_port()}"
+
+
+def get_frontend_url() -> str:
+    explicit = os.environ.get("FRONTEND_URL", "").strip().rstrip("/")
+    if explicit:
+        return explicit
+    return f"http://{get_frontend_host()}:{get_streamlit_port()}"
+
+
+def get_cors_origins() -> list[str]:
+    raw = os.environ.get("CORS_ALLOW_ORIGINS", "").strip()
+    if raw:
+        return [origin.strip().rstrip("/") for origin in raw.split(",") if origin.strip()]
+    port = get_streamlit_port()
+    origins = [
+        get_frontend_url(),
+        f"http://localhost:{port}",
+        f"http://127.0.0.1:{port}",
+    ]
+    return list(dict.fromkeys(origins))
+
+
+API_HOST = get_api_host()
+API_BIND_HOST = get_api_bind_host()
+FRONTEND_HOST = get_frontend_host()
+API_PORT = get_api_port()
+STREAMLIT_PORT = get_streamlit_port()
+API_URL = get_api_url()
+FRONTEND_URL = get_frontend_url()
+
+DATA_DIR = BASE_DIR / "data"
+DATASET_DIR = DATA_DIR / "dataset"
+FAQ_DATASET_DIR = DATASET_DIR / "faq"
+SYSTEM_DATASET_DIR = DATASET_DIR / "system"
+EDGE_CASES_FILE = SYSTEM_DATASET_DIR / "edge_cases.json"
+POLICIES_FILE = SYSTEM_DATASET_DIR / "policies.json"
+SUGGESTIONS_FILE = SYSTEM_DATASET_DIR / "suggestions.json"
+POLICY_PROPOSALS_FILE = DATA_DIR / "policy_proposals.jsonl"
+EDGE_CASE_PROPOSALS_FILE = DATA_DIR / "edge_case_proposals.jsonl"
+UPLOAD_DIR = DATA_DIR / "uploads"
+UPLOAD_DB_PATH = DATA_DIR / "manual_uploads.sqlite3"
+UPLOAD_AUDIT_FILE = DATA_DIR / "upload_audit.jsonl"
+PROMPTS_DIR = DATA_DIR / "prompts"
+INDEX_DIR = DATA_DIR / "index_store"
+REVIEW_FILE = DATA_DIR / "review_queue.jsonl"
+FEEDBACK_FILE = DATA_DIR / "feedback.jsonl"
+LEARNED_DOCUMENT = FAQ_DATASET_DIR / "product" / "reviewed_answers.txt"
+CHROMA_PATH = str(INDEX_DIR / "chroma_db")
+CHUNKS_PATH = INDEX_DIR / "chunks.pkl"
+CHECKSUM_PATH = INDEX_DIR / "dataset_checksum.txt"
+COLLECTION_NAME = "lets-talk"
+
+CHUNK_SIZE = 300
+CHUNK_OVERLAP = 50
+EMBED_MODEL = "BAAI/bge-small-en-v1.5"
+RERANKER_MODEL = "cross-encoder/ms-marco-MiniLM-L-6-v2"
+TOP_K_RETRIEVE = 8
+HYBRID_CANDIDATE_K = 20
+RRF_K = 60
+TOP_K = 4
+MIN_RERANK_SCORE = -9.0
+PROMPT_VERSION = "cooking"
+TEMPERATURE = 0.0
+MAX_TOKENS = 4000
+RETRY_MAX_TOKENS = 6000
+
+INDEX_DIR.mkdir(exist_ok=True)
+UPLOAD_DIR.mkdir(exist_ok=True)

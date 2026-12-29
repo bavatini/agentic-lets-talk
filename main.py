@@ -40,8 +40,11 @@ except ModuleNotFoundError as exc:
     )
     sys.exit(1)
 
-from src.agent.issue_logging import get_issue_logger
-from src.agent.settings import (
+from src.core.issue_logging import get_issue_logger
+from src.core.settings import (
+    APP_NAME,
+    APP_TAGLINE,
+    get_api_bind_host,
     get_api_port,
     get_api_url,
     get_frontend_host,
@@ -77,11 +80,12 @@ except ValueError as exc:
     print(f"\nERROR: {exc}")
     sys.exit(1)
 FRONTEND_HOST  = get_frontend_host()
+API_BIND_HOST  = get_api_bind_host()
 API_URL        = get_api_url()
 FRONTEND_URL   = get_frontend_url()
 
 print("\n" +"=" * 55)
-print("  Let's Cook - Intelligent Proffessional Assistant.")
+print(f"  {APP_NAME} - {APP_TAGLINE}")
 print("=" * 55 + "\n")
 
 project_dir = Path(__file__).resolve().parent
@@ -120,7 +124,7 @@ def start_api() -> subprocess.Popen:
     return subprocess.Popen([
         sys.executable, "-m", "uvicorn",
         "src.api.conn:app",
-        "--host", "0.0.0.0",
+        "--host", API_BIND_HOST,
         "--port", str(API_PORT),
         "--reload",
         "--reload-dir", str(project_dir / "src"),

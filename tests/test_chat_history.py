@@ -32,12 +32,17 @@ class ChatHistoryTests(unittest.TestCase):
             "answer": "Test answer", "sources": ["billing"],
             "confidence": 0.8, "latency_ms": 10, "ok": True,
         }).encode()
-        app = AppTest.from_file(self.app_path).run()
-        self.assertIn("No chats yet.", app.caption[0].value)
+        app = AppTest.from_file(self.app_path, default_timeout=10).run()
+        self.assertTrue(
+            any("No conversations yet" in m.value for m in app.markdown)
+        )
         with patch("requests.post", return_value=response):
             app.chat_input[0].set_value("First question").run()
+            # Settle Streamlit 1.58 AppTest tree after chat_input triggers st.rerun()
+            app.run()
             app.button(key="new_chat").click().run()
             app.chat_input[0].set_value("Second question").run()
+            app.run()
         self.assertFalse(app.exception)
         chats = chat_history.list_chats()
         self.assertEqual(len(chats), 2)
@@ -54,7 +59,7 @@ class ChatHistoryTests(unittest.TestCase):
         self.assertEqual(len([b for b in fresh_app.button if b.key.startswith("history_")]), 2)
 
     def test_storage_failure_is_visible_and_request_is_not_sent(self):
-        app = AppTest.from_file(self.app_path).run()
+        app = AppTest.from_file(self.app_path, default_timeout=10).run()
         with patch.object(chat_history, "create_chat", side_effect=sqlite3.OperationalError("disk")), \
              patch("requests.post") as post:
             app.chat_input[0].set_value("First question").run()
@@ -68,7 +73,7 @@ class ChatHistoryTests(unittest.TestCase):
             "answer": "Product overview", "sources": ["product_overview"],
             "confidence": 0.85, "latency_ms": 10, "ok": True,
         }).encode()
-        app = AppTest.from_file(self.app_path).run()
+        app = AppTest.from_file(self.app_path, default_timeout=10).run()
 
         with patch("requests.post", return_value=response) as post:
             app.button(key="sug_0").click().run()

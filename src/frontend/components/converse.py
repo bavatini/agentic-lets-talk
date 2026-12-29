@@ -10,7 +10,8 @@ from html import escape
 import requests
 import streamlit as st
 
-from src.agent.settings import SUGGESTIONS_FILE
+from src.core.settings import SUGGESTIONS_FILE
+from src.core.text_utils import fold_vietnamese as _fold_vietnamese
 from src.frontend.components.specialist import (
     DEFAULT_SPECIALIST_ID,
     DEFAULT_SPECIALIST_NAME,
@@ -47,13 +48,6 @@ def render_confidence(confidence: float) -> None:
         " The Agent could make mistakes.</span>",
         unsafe_allow_html=True,
     )
-
-
-def _fold_vietnamese(value: str) -> str:
-    normalized = unicodedata.normalize("NFC", value or "")
-    replaced = normalized.replace("đ", "d").replace("Đ", "D")
-    decomposed = unicodedata.normalize("NFD", replaced)
-    return "".join(ch for ch in decomposed if unicodedata.category(ch) != "Mn")
 
 
 def _normalize_source_key(value: str) -> str:
@@ -780,7 +774,7 @@ def _request_worker(
         )
     except requests.exceptions.HTTPError as exc:
         issue_logger.error(
-            "Connection API request returned HTTP %s",
+            "Chatbot API request returned HTTP %s",
             exc.response.status_code,
         )
         try:

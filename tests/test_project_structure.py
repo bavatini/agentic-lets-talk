@@ -164,6 +164,70 @@ class ProjectStructureTests(unittest.TestCase):
         urlopen.assert_called_once_with("http://custom-api:8090/health", timeout=2)
         browser.assert_called_once_with("http://custom-ui:8509")
 
+    def test_six_cluster_packages_alias_legacy_agent_modules(self):
+        import src.agent.evaluation.runner as legacy_eval
+        import src.agent.feedback.review as legacy_feedback
+        import src.agent.gateway.client as legacy_gateway
+        import src.agent.gateway.input_guard as legacy_guard
+        import src.agent.gateway.policy_learning as legacy_policy_learn
+        import src.agent.ingestion.housekeeper as legacy_hk
+        import src.agent.ingestion.ocr as legacy_ocr
+        import src.agent.ingestion.sql_tool as legacy_sql
+        import src.agent.ingestion.store as legacy_store
+        import src.agent.issue_logging as legacy_log
+        import src.agent.models.llm as legacy_llm
+        import src.agent.models.semantic as legacy_semantic
+        import src.agent.observability.queries as legacy_obs
+        import src.agent.rag.documents as legacy_docs
+        import src.agent.rag.edge_cases as legacy_edge
+        import src.agent.rag.edge_learning as legacy_edge_learn
+        import src.agent.rag.generation as legacy_gen
+        import src.agent.rag.indexer as legacy_idx
+        import src.agent.rag.pipeline as legacy_pipe
+        import src.agent.rag.prompts as legacy_prompts
+        import src.agent.rag.retriever as legacy_ret
+        import src.agent.rag_engine as legacy_engine
+        import src.agent.settings as legacy_settings
+        from src.core import gateway, issue_logging as core_log, llm, semantic, settings as core_settings
+        from src.documents import ocr, prompt_learner, sql_tool, store
+        from src.guardrails import edge_cases, edge_learning, input_guard, policy_learning
+        from src.housekeeper import service as hk_service
+        from src.rag import (
+            documents as rag_docs,
+            engine as rag_engine,
+            evaluation as rag_eval,
+            feedback as rag_feedback,
+            generation as rag_gen,
+            indexer as rag_idx,
+            observability as rag_obs,
+            pipeline as rag_pipe,
+            retriever as rag_ret,
+        )
+
+        self.assertIs(legacy_settings, core_settings)
+        self.assertIs(legacy_log, core_log)
+        self.assertIs(legacy_llm, llm)
+        self.assertIs(legacy_semantic, semantic)
+        self.assertIs(legacy_gateway, gateway)
+        self.assertIs(legacy_guard, input_guard)
+        self.assertIs(legacy_edge, edge_cases)
+        self.assertIs(legacy_policy_learn, policy_learning)
+        self.assertIs(legacy_edge_learn, edge_learning)
+        self.assertIs(legacy_ocr, ocr)
+        self.assertIs(legacy_store, store)
+        self.assertIs(legacy_sql, sql_tool)
+        self.assertIs(legacy_prompts, prompt_learner)
+        self.assertIs(legacy_hk, hk_service)
+        self.assertIs(legacy_docs, rag_docs)
+        self.assertIs(legacy_idx, rag_idx)
+        self.assertIs(legacy_ret, rag_ret)
+        self.assertIs(legacy_gen, rag_gen)
+        self.assertIs(legacy_pipe, rag_pipe)
+        self.assertIs(legacy_engine, rag_engine)
+        self.assertIs(legacy_feedback, rag_feedback)
+        self.assertIs(legacy_obs, rag_obs)
+        self.assertIs(legacy_eval, rag_eval)
+
 
 if __name__ == "__main__":
     unittest.main()

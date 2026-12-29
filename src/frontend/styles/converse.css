@@ -2123,11 +2123,22 @@ body[data-theme="dark"] .brand-logo-dark {
     outline-offset: 2px;
 }
 
-[data-testid="stSidebar"] [class*="st-key-rename_form_"] {
+[data-testid="stSidebar"] [class*="st-key-rename_form_"],
+[data-testid="stSidebar"] .st-key-chat_history_container [data-testid="stForm"] {
     border: 0 !important;
+    height: auto !important;
     padding: 3px 0 !important;
     margin: 0 !important;
     background: transparent !important;
+}
+
+[data-testid="stSidebar"] .st-key-chat_history_container [data-testid="stForm"] > [data-testid="stVerticalBlock"] {
+    height: auto !important;
+}
+
+[data-testid="stSidebar"] .st-key-chat_history_container [data-testid="stForm"] > div:has(> [data-testid="stAlert"]),
+[data-testid="stSidebar"] .st-key-chat_history_container [data-testid="stForm"] [data-testid="stAlert"] {
+    display: none !important;
 }
 
 [data-testid="stSidebar"] [class*="st-key-chat_edit_row_"] > [class*="st-key-rename_input_"] {

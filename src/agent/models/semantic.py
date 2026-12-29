@@ -1,13 +1,6 @@
-"""Factories for local embedding and reranking models."""
+"""Backward-compatible module alias for src.core.semantic."""
 
-from sentence_transformers import CrossEncoder, SentenceTransformer
+import importlib
+import sys
 
-from src.agent.settings import EMBED_MODEL, RERANKER_MODEL
-
-
-def create_encoder() -> SentenceTransformer:
-    return SentenceTransformer(EMBED_MODEL)
-
-
-def create_reranker() -> CrossEncoder:
-    return CrossEncoder(RERANKER_MODEL)
+sys.modules[__name__] = importlib.import_module("src.core.semantic")

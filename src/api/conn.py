@@ -1,683 +1,76 @@
+"""FastAPI backend application assembling modular domain routers."""
 
-"""
-conn.py — FastAPI backend connection
-Serves the RAG pipeline over HTTP.
-Run with: python main.py  (or directly: uvicorn src.api.conn:app --port 8001)
-"""
-
-import asyncio
-import hashlib
-import time
+from contextlib import asynccontextmanager
 from pathlib import Path
-import re
-from urllib.parse import quote
 
-from aiohttp import ClientError
-from edge_tts.exceptions import EdgeTTSException
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, StreamingResponse
-from pydantic import BaseModel, Field
-from src.agent.issue_logging import get_issue_logger
-from src.agent.feedback.review import queue_for_review
-from src.agent.observability.queries import log_query
-from src.agent.ingestion import ManualUploadStore, extract_dataset_document
-from src.agent.ingestion.housekeeper import ALLOWED_SCOPES as HOUSEKEEPER_SCOPES
-from src.agent.ingestion.ocr import ExtractedDatasetDocument
-from src.agent.ingestion.store import _fold_vietnamese
-from src.agent.rag_engine import get_engine
-from src.agent.settings import PROMPT_VERSION, REVIEW_FILE
-from src.api import tts_service
-from src.api.tts_service import clean_markdown, get_tts_provider
-from openai import APIConnectionError, APIStatusError
-from typing import Optional
+
+from src.api.routers import datasets, housekeeper, query, tts
+from src.api.tts_service import get_tts_provider
+from src.core.issue_logging import get_issue_logger
+from src.core.settings import REVIEW_FILE, get_cors_origins
+from src.documents.ocr import extract_dataset_document
+from src.documents.store import ManualUploadStore
+from src.rag.engine import get_engine
+from src.rag.feedback import queue_for_review
+from src.rag.observability import log_query
 
 LOG_FILE = Path(__file__).resolve().parents[2] / "data" / "query_log.jsonl"
 issue_logger = get_issue_logger()
 upload_store = ManualUploadStore()
-MAX_UPLOAD_BYTES = 15 * 1024 * 1024
-ALLOWED_UPLOAD_TYPES = {
-    "image/png",
-    "image/jpeg",
-    "application/pdf",
-    "text/plain",
-    "text/csv",
-    "text/markdown",
-}
-_EXTENSION_MEDIA_TYPES = {
-    ".png": "image/png",
-    ".jpg": "image/jpeg",
-    ".jpeg": "image/jpeg",
-    ".pdf": "application/pdf",
-    ".txt": "text/plain",
-    ".csv": "text/csv",
-    ".md": "text/markdown",
-}
-_GENERIC_UPLOAD_TYPES = {
-    "",
-    "application/octet-stream",
-    "text/x-markdown",
-    "application/vnd.ms-excel",
-}
+
+# Re-export router schemas and helpers for backward compatibility
+ALLOWED_UPLOAD_TYPES = datasets.ALLOWED_UPLOAD_TYPES
+MAX_UPLOAD_BYTES = datasets.MAX_UPLOAD_BYTES
+QueryRequest = query.QueryRequest
+QueryResponse = query.QueryResponse
+ImportReviewRequest = datasets.ImportReviewRequest
+BatchImportReviewRequest = datasets.BatchImportReviewRequest
+UpdateImportExtractedRequest = datasets.UpdateImportExtractedRequest
+HousekeeperCleanRequest = housekeeper.HousekeeperCleanRequest
+TTSRequest = tts.TTSRequest
+_content_disposition_inline = datasets._content_disposition_inline
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    try:
+        get_engine()
+    except Exception as exc:
+        issue_logger.error("API startup failed: %s", type(exc).__name__)
+        raise
+    yield
+
 
 app = FastAPI(
-    title       = "Bavatini Intelligent Professional Assistant",
-    description = "Support connection APIs for Let's Talk documentation.",
-    version     = "1.0.0",
+    title="Bavatini Intelligent Professional Assistant",
+    description="Support connection APIs for Let's Talk documentation.",
+    version="1.0.0",
+    lifespan=lifespan,
 )
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=get_cors_origins(),
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
 
 @app.middleware("http")
 async def log_request_issues(request, call_next):
     try:
         response = await call_next(request)
-    except Exception as e:
-        issue_logger.error("API request failed: %s", type(e).__name__)
+    except Exception as exc:
+        issue_logger.error("API request failed: %s", type(exc).__name__)
         raise
     if response.status_code >= 400:
         issue_logger.error("API request returned HTTP %s", response.status_code)
     return response
 
-# ── Startup: initialise engine once ──────────────────────────────────────────
-@app.on_event("startup")
-def startup():
-    try:
-        get_engine()   # builds/loads index on first call
-    except Exception as e:
-        issue_logger.error("API startup failed: %s", type(e).__name__)
-        raise
 
-
-# ── Schemas ───────────────────────────────────────────────────────────────────
-class QueryRequest(BaseModel):
-
-    question: str = Field(..., min_length=1, max_length=500, description="User question")
-    category: Optional[str] = None
-    specialist: Optional[str] = Field(default=None, max_length=120)
-    chat_id: Optional[str] = Field(default=None, max_length=120)
-
-class QueryResponse(BaseModel):
-    answer:     str
-    sources:    list
-    ok:         bool
-    confidence: float
-    latency_ms: int
-    file_attachment: Optional[dict] = None
-    source_links: dict[str, dict] = Field(default_factory=dict)
-    clarification_options: list[dict] = Field(default_factory=list)
-    deleted_chat_ids: list[str] = Field(default_factory=list)
-    deleted_chats: list[dict] = Field(default_factory=list)
-
-
-class ImportReviewRequest(BaseModel):
-    decision: str = Field(pattern="^(approve|reject)$")
-    reviewer: str = Field(min_length=1, max_length=200)
-    reason: str = Field(default="", max_length=2000)
-
-
-class BatchImportReviewRequest(BaseModel):
-    import_ids: list[str] = Field(min_length=1, max_length=200)
-    decision: str = Field(pattern="^(approve|reject)$")
-    reviewer: str = Field(min_length=1, max_length=200)
-    reason: str = Field(default="", max_length=2000)
-
-
-class UpdateImportExtractedRequest(BaseModel):
-    extracted: ExtractedDatasetDocument
-    editor: str = Field(default="reviewer", min_length=1, max_length=120)
-
-
-class HousekeeperCleanRequest(BaseModel):
-    scope: str = Field(default="all")
-    category: Optional[str] = None
-    limit: Optional[int] = Field(default=None, ge=1, le=500)
-    older_than_days: Optional[float] = Field(default=None, gt=0)
-    keep_latest: Optional[int] = Field(default=None, ge=0, le=500)
-    dry_run: bool = True
-    compact: bool = True
-    actor: str = Field(default="api", min_length=1, max_length=120)
-    reason: str = Field(default="", max_length=500)
-
-
-class TTSRequest(BaseModel):
-    text: str = Field(min_length=1, max_length=5000)
-    voice: Optional[str] = Field(default=None, min_length=1, max_length=100)
-    speed: float = Field(default=0.9, ge=0.5, le=2.0)
-
-
-# ── Endpoints ─────────────────────────────────────────────────────────────────
-@app.post(
-    "/tts",
-    summary="Convert text to speech",
-    responses={200: {"content": {"audio/mpeg": {}}}},
-)
-async def text_to_speech(req: TTSRequest):
-    text = clean_markdown(req.text)
-    if not text:
-        raise HTTPException(status_code=422, detail="Text contains no speakable content.")
-
-    voice = tts_service.resolve_tts_voice(text, req.voice)
-    provider = get_tts_provider()
-    cache_path = tts_service.cache_path_for(provider, text, voice, req.speed)
-    try:
-        if cache_path.is_file() and cache_path.stat().st_size > 0:
-            tts_service.touch_cache_entry(cache_path)
-            return FileResponse(
-                cache_path,
-                media_type=provider.media_type(),
-                headers={"X-TTS-Cache": "HIT", "X-TTS-Voice": voice},
-            )
-    except OSError:
-        pass
-
-    audio = None
-    try:
-        audio = provider.stream(text, voice, req.speed)
-        first_chunk = await anext(audio)
-    except StopAsyncIteration as exc:
-        raise HTTPException(status_code=502, detail="The TTS service returned no audio.") from exc
-    except NotImplementedError as exc:
-        issue_logger.error("Configured TTS backend is not implemented")
-        raise HTTPException(status_code=503, detail="The configured TTS backend is not available.") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Invalid TTS voice or settings.") from exc
-    except (ClientError, EdgeTTSException, asyncio.TimeoutError) as exc:
-        issue_logger.error("TTS service failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=502, detail="The TTS service is unavailable.") from exc
-
-    max_cache_bytes, _ = tts_service.get_cache_limits()
-
-    async def stream_audio():
-        buffer = bytearray()
-        cacheable = len(first_chunk) <= max_cache_bytes
-        if cacheable:
-            buffer.extend(first_chunk)
-        completed = False
-        try:
-            yield first_chunk
-            async for chunk in audio:
-                if cacheable:
-                    if len(buffer) + len(chunk) <= max_cache_bytes:
-                        buffer.extend(chunk)
-                    else:
-                        cacheable = False
-                        buffer.clear()
-                yield chunk
-            completed = True
-        except (ClientError, EdgeTTSException, asyncio.TimeoutError) as exc:
-            issue_logger.error("TTS audio stream failed: %s", type(exc).__name__)
-            raise
-        finally:
-            await audio.aclose()
-            if completed and cacheable and buffer:
-                try:
-                    tts_service.save_cache_bytes(cache_path, bytes(buffer))
-                except OSError:
-                    pass
-
-    return StreamingResponse(
-        stream_audio(),
-        media_type=provider.media_type(),
-        headers={"X-TTS-Cache": "MISS", "X-TTS-Voice": voice},
-    )
-
-
-@app.post("/query", response_model=QueryResponse, summary="Ask a question")
-def query(req: QueryRequest):
-    engine = get_engine()
-    t0     = time.time()
-
-    try:
-        result = engine.query(
-            req.question,
-            category=req.category,
-            specialist=req.specialist,
-            chat_id=req.chat_id,
-        )
-    except APIConnectionError as e:
-        issue_logger.error("LLM API connection failed: %s", type(e).__name__)
-        raise HTTPException(
-            status_code=503,
-            detail="The configured LLM API is unavailable. Check LLM_API_BASE_URL and network connectivity.",
-        ) from e
-    except APIStatusError as e:
-        issue_logger.error("LLM API returned HTTP %s", e.status_code)
-        if e.status_code == 404:
-            raise HTTPException(
-                status_code=503,
-                detail=(
-                    f"LLM model '{engine.model}' or API endpoint was not found. "
-                    f"Check LLM_MODEL and LLM_API_BASE_URL. Provider message: {e.message}"
-                ),
-            ) from e
-        raise HTTPException(
-            status_code=502,
-            detail=f"LLM API request failed: {e.message}",
-        ) from e
-    except Exception as e:
-        issue_logger.error("API query failed: %s", type(e).__name__)
-        raise HTTPException(status_code=500, detail=str(e))
-
-    ms = int((time.time() - t0) * 1000)
-
-    if result.get("moderated"):
-        queue_for_review(REVIEW_FILE, "[moderated input]", result)
-    else:
-        log_query(LOG_FILE, req.question, result, ms, engine.model, req.category)
-        queue_for_review(REVIEW_FILE, req.question, result)
-
-    return QueryResponse(**result, latency_ms=ms)
-
-
-@app.get("/health", summary="Health check")
-def health():
-    engine = get_engine()
-    return {
-        "status":        "ok",
-        "model":         engine.model,
-        "chunks_indexed":len(engine.chunks),
-        "prompt_version": PROMPT_VERSION,
-    }
-
-
-@app.get("/categories", summary="List available filter categories")
-def categories(scope: str | None = None):
-    upload_categories: set[str] = set()
-    record_root = upload_store.dataset_dir / "records"
-    if record_root.exists():
-        for entry in record_root.iterdir():
-            if entry.is_dir() and entry.name:
-                upload_categories.add(entry.name)
-    for item in upload_store.list_imports():
-        if item.get("status") == "rejected":
-            continue
-        category = (item.get("extracted") or {}).get("category")
-        if category:
-            upload_categories.add(category)
-    if scope in {"upload", "record", "records"}:
-        return {"categories": sorted(upload_categories)}
-    engine = get_engine()
-    indexed_categories = {
-        chunk.get("category") for chunk in engine.chunks if chunk.get("category")
-    }
-    ordered = sorted(upload_categories) + sorted(indexed_categories - upload_categories)
-    return {
-        "categories": ordered
-        or ["product", "features", "troubleshooting"]
-    }
-
-
-def _normalize_upload_category(category: str) -> str:
-    normalized_category = category.strip().casefold()
-    if not re.fullmatch(r"[a-z0-9][a-z0-9_-]*", normalized_category):
-        raise HTTPException(
-            status_code=422,
-            detail="Category may contain only letters, digits, underscores, and hyphens.",
-        )
-    return normalized_category
-
-
-def _resolve_upload_media_type(
-    filename: str | None, content_type: str | None
-) -> str:
-    raw = (content_type or "").split(";", 1)[0].strip().lower()
-    if raw in ALLOWED_UPLOAD_TYPES:
-        return raw
-    if raw in _GENERIC_UPLOAD_TYPES and filename:
-        return _EXTENSION_MEDIA_TYPES.get(
-            Path(filename).suffix.lower(), raw or "application/octet-stream"
-        )
-    return raw or "application/octet-stream"
-
-
-async def _stage_uploaded_file(
-    file: UploadFile,
-    normalized_category: str,
-    allow_duplicate: bool = True,
-) -> dict:
-    media_type = _resolve_upload_media_type(file.filename, file.content_type)
-    if media_type not in ALLOWED_UPLOAD_TYPES:
-        raise HTTPException(
-            status_code=415,
-            detail="Upload PNG, JPEG, PDF, TXT, CSV, or Markdown files.",
-        )
-    content = await file.read(MAX_UPLOAD_BYTES + 1)
-    if not content:
-        raise HTTPException(status_code=422, detail="The uploaded file is empty.")
-    if len(content) > MAX_UPLOAD_BYTES:
-        raise HTTPException(status_code=413, detail="The upload exceeds 15 MB.")
-
-    if not allow_duplicate:
-        content_sha256 = hashlib.sha256(content).hexdigest()
-        duplicate = upload_store.find_duplicate_by_sha256(
-            content_sha256, normalized_category
-        )
-        if duplicate is not None:
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f'Duplicate file: "{duplicate["filename"]}" is already '
-                    f'{duplicate["status"]} as record "{duplicate["record_key"]}". '
-                    'Enable "Replace existing" to re-extract.'
-                ),
-            )
-
-    try:
-        extracted = await asyncio.to_thread(
-            extract_dataset_document,
-            get_engine().gateway,
-            file.filename or "upload",
-            media_type,
-            content,
-            normalized_category,
-        )
-        return upload_store.create_import(
-            file.filename or "upload",
-            content,
-            extracted,
-            media_type=media_type,
-        )
-    except ValueError as exc:
-        issue_logger.error("Dataset OCR extraction failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=422, detail=str(exc)) from exc
-    except (APIConnectionError, APIStatusError) as exc:
-        issue_logger.error("Dataset OCR provider call failed: %s", type(exc).__name__)
-        raise HTTPException(
-            status_code=502,
-            detail="The OCR service is unavailable. Verify the configured Gemini API.",
-        ) from exc
-    except Exception as exc:
-        issue_logger.error("Dataset import failed: %s", type(exc).__name__)
-        raise HTTPException(status_code=500, detail="Unable to stage the upload.") from exc
-
-
-@app.post(
-    "/datasets/imports",
-    summary="OCR and stage a manual dataset upload for HR review",
-)
-async def create_dataset_import(
-    file: UploadFile = File(...),
-    category: str = Form(..., min_length=1, max_length=100),
-    allow_duplicate: bool = Form(default=True),
-):
-    normalized_category = _normalize_upload_category(category)
-    return await _stage_uploaded_file(
-        file, normalized_category, allow_duplicate=allow_duplicate
-    )
-
-
-@app.post(
-    "/datasets/imports/batch",
-    summary="OCR and stage multiple manual dataset uploads for review",
-)
-async def create_dataset_imports_batch(
-    files: list[UploadFile] = File(...),
-    category: str = Form(..., min_length=1, max_length=100),
-    allow_duplicate: bool = Form(default=True),
-):
-    if not files:
-        raise HTTPException(status_code=422, detail="At least one file is required.")
-    normalized_category = _normalize_upload_category(category)
-    results: list[dict] = []
-    succeeded = 0
-    failed = 0
-    for file in files:
-        filename = file.filename or "upload"
-        try:
-            staged = await _stage_uploaded_file(
-                file, normalized_category, allow_duplicate=allow_duplicate
-            )
-        except HTTPException as exc:
-            failed += 1
-            results.append(
-                {
-                    "filename": filename,
-                    "ok": False,
-                    "status_code": exc.status_code,
-                    "error": exc.detail,
-                }
-            )
-        else:
-            succeeded += 1
-            results.append(
-                {
-                    "filename": filename,
-                    "ok": True,
-                    "import": staged,
-                }
-            )
-    return {
-        "total": len(results),
-        "succeeded": succeeded,
-        "failed": failed,
-        "results": results,
-    }
-
-
-@app.post(
-    "/datasets/imports/review-batch",
-    summary="Approve or reject multiple extracted dataset records",
-)
-def review_dataset_imports_batch(request: BatchImportReviewRequest):
-    unique_ids = list(dict.fromkeys(request.import_ids))
-    results: list[dict] = []
-    succeeded = 0
-    failed = 0
-    for import_id in unique_ids:
-        try:
-            reviewed = upload_store.review(
-                import_id,
-                request.decision,
-                request.reviewer,
-                request.reason,
-            )
-        except KeyError:
-            failed += 1
-            results.append(
-                {
-                    "import_id": import_id,
-                    "ok": False,
-                    "status_code": 404,
-                    "error": "Dataset import not found.",
-                }
-            )
-        except ValueError as exc:
-            failed += 1
-            results.append(
-                {
-                    "import_id": import_id,
-                    "ok": False,
-                    "status_code": 409,
-                    "error": str(exc),
-                }
-            )
-        else:
-            succeeded += 1
-            results.append(
-                {
-                    "import_id": import_id,
-                    "ok": True,
-                    "import": reviewed,
-                }
-            )
-
-    warning = None
-    if request.decision == "approve" and succeeded > 0:
-        try:
-            get_engine().refresh_knowledge()
-        except Exception as exc:
-            issue_logger.error(
-                "Approved dataset index refresh failed: %s", type(exc).__name__
-            )
-            warning = (
-                "The import was approved, but the knowledge index could not be "
-                "refreshed. It will refresh before the next question."
-            )
-
-    return {
-        "decision": request.decision,
-        "total": len(results),
-        "succeeded": succeeded,
-        "failed": failed,
-        "results": results,
-        "warning": warning,
-    }
-
-
-@app.get("/datasets/imports", summary="List manual dataset imports")
-def list_dataset_imports(status: str | None = None):
-    if status and status not in {"pending", "approved", "rejected"}:
-        raise HTTPException(status_code=422, detail="Invalid import status.")
-    return {"imports": upload_store.list_imports(status)}
-
-
-@app.get("/datasets/imports/{import_id}", summary="Read a staged dataset import")
-def get_dataset_import(import_id: str):
-    result = upload_store.get_import(import_id)
-    if result is None:
-        raise HTTPException(status_code=404, detail="Dataset import not found.")
-    return result
-
-
-@app.put(
-    "/datasets/imports/{import_id}",
-    summary="Update extracted content of a pending dataset import",
-)
-def update_dataset_import_extracted(
-    import_id: str, request: UpdateImportExtractedRequest
-):
-    normalized_category = _normalize_upload_category(request.extracted.category)
-    updated_doc = request.extracted.model_copy(
-        update={"category": normalized_category}
-    )
-    try:
-        return upload_store.update_extracted(
-            import_id, updated_doc, request.editor
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Dataset import not found.") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-
-def _content_disposition_inline(filename: str) -> str:
-    cleaned = re.sub(r'["\r\n]+', "_", filename or "document")
-    ascii_name = re.sub(r"[^\x20-\x7e]+", "_", _fold_vietnamese(cleaned))
-    ascii_name = re.sub(r'["\r\n]+', "_", ascii_name) or "document"
-    if cleaned == ascii_name:
-        return f'inline; filename="{ascii_name}"'
-    return f'inline; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(cleaned, safe="")}'
-
-
-@app.get(
-    "/datasets/imports/{import_id}/file",
-    summary="Serve the original uploaded file linked to an extracted record",
-)
-def get_dataset_import_file(import_id: str):
-    file_info = upload_store.get_import_file(import_id)
-    if file_info is None:
-        raise HTTPException(status_code=404, detail="Uploaded file not found.")
-    return FileResponse(
-        path=file_info["original_path"],
-        media_type=file_info["media_type"],
-        headers={
-            "Content-Disposition": _content_disposition_inline(file_info["filename"])
-        },
-    )
-
-
-@app.post(
-    "/datasets/imports/{import_id}/review",
-    summary="Approve or reject an extracted dataset record",
-)
-def review_dataset_import(import_id: str, request: ImportReviewRequest):
-    try:
-        result = upload_store.review(
-            import_id,
-            request.decision,
-            request.reviewer,
-            request.reason,
-        )
-    except KeyError as exc:
-        raise HTTPException(status_code=404, detail="Dataset import not found.") from exc
-    except ValueError as exc:
-        raise HTTPException(status_code=409, detail=str(exc)) from exc
-
-    if request.decision == "approve":
-        try:
-            get_engine().refresh_knowledge()
-        except Exception as exc:
-            issue_logger.error("Approved dataset index refresh failed: %s", type(exc).__name__)
-            result["warning"] = (
-                "The import was approved, but the knowledge index could not be "
-                "refreshed. It will refresh before the next question."
-            )
-    return result
-
-
-@app.get("/datasets/metrics", summary="Read dataset ingestion metrics")
-def dataset_metrics():
-    return upload_store.metrics()
-
-
-@app.get("/datasets/audit", summary="Read the dataset approval audit log")
-def dataset_audit(limit: int = 100):
-    return {"events": upload_store.list_audit_events(limit)}
-
-
-@app.get("/housekeeper/audit", summary="Audit oldest local data and records")
-def housekeeper_audit(
-    scope: str = "all",
-    category: Optional[str] = None,
-    limit: Optional[int] = None,
-    older_than_days: Optional[float] = None,
-    before: Optional[str] = None,
-    keep_latest: Optional[int] = None,
-):
-    if scope not in HOUSEKEEPER_SCOPES:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Invalid scope. Must be one of: {', '.join(sorted(HOUSEKEEPER_SCOPES))}.",
-        )
-    if limit is not None and not (1 <= limit <= 500):
-        raise HTTPException(status_code=422, detail="limit must be between 1 and 500.")
-    if older_than_days is not None and older_than_days <= 0:
-        raise HTTPException(status_code=422, detail="older_than_days must be greater than 0.")
-    if keep_latest is not None and not (0 <= keep_latest <= 500):
-        raise HTTPException(status_code=422, detail="keep_latest must be between 0 and 500.")
-    older_than_hours = older_than_days * 24.0 if older_than_days is not None else None
-    return get_engine().housekeeper.audit(
-        scope=scope,
-        category=category,
-        limit=limit,
-        older_than_hours=older_than_hours,
-        before=before,
-        keep_latest=keep_latest,
-    )
-
-
-@app.post("/housekeeper/clean", summary="Dry-run or clean oldest local data and records")
-def housekeeper_clean(req: HousekeeperCleanRequest):
-    if req.scope not in HOUSEKEEPER_SCOPES:
-        raise HTTPException(
-            status_code=422,
-            detail=f"Invalid scope. Must be one of: {', '.join(sorted(HOUSEKEEPER_SCOPES))}.",
-        )
-    older_than_hours = req.older_than_days * 24.0 if req.older_than_days is not None else None
-    return get_engine().housekeeper.clean(
-        scope=req.scope,
-        category=req.category,
-        limit=req.limit,
-        older_than_hours=older_than_hours,
-        keep_latest=req.keep_latest,
-        dry_run=req.dry_run,
-        actor=req.actor,
-        reason=req.reason,
-        compact=req.compact,
-    )
+app.include_router(query.router)
+app.include_router(datasets.router)
+app.include_router(housekeeper.router)
+app.include_router(tts.router)

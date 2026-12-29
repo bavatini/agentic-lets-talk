@@ -899,6 +899,9 @@ def _preview_change_value(value, limit: int = 160) -> str:
     return text
 
 
+_LEARNING_PROMPT_LABEL = "Learning prompt for future extractions (optional)"
+
+
 def _render_review_queue(review_slot) -> None:
     pending_imports = st.session_state.get("pending_dataset_imports", [])
     if not pending_imports:
@@ -935,7 +938,7 @@ def _render_review_queue(review_slot) -> None:
                 _render_extracted_record_details(selected, reviewer)
             st.caption(f"Reviewing as **{reviewer}**")
             st.text_area(
-                "Request for future extractions (optional)",
+                _LEARNING_PROMPT_LABEL,
                 placeholder=(
                     "e.g., Learn this standard, Apply this template, "
                     "Learn and Apply this template..."
@@ -977,7 +980,7 @@ def _render_review_queue(review_slot) -> None:
             f"{len(ordered_imports)} pending integrations · Reviewing as **{reviewer}**"
         )
         st.text_area(
-            "Learning prompt for future extractions (optional)",
+            _LEARNING_PROMPT_LABEL,
             placeholder=(
                 "e.g., Learn this standard, Apply this template, "
                 "Learn and Apply this template..."

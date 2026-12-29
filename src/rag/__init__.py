@@ -1,1 +1,1 @@
-"""RAG layer: chunking, indexing, hybrid retrieval, generation, pipeline, feedback, observability, and evaluation."""
+"""RAG component: chunking, indexing, hybrid retrieval, generation, pipeline, feedback, observability, and evaluation."""

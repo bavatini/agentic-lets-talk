@@ -64,7 +64,7 @@ lets-talk/
 │   │   ├── parser.py                   <- EN/VI housekeeper command parser & scopes
 │   │   ├── formatters.py               <- Localized Markdown report/preview formatters
 │   │   └── service.py                  <- Two-step retention executor & non-destructive VACUUM
-│   ├── agent/                          <- Backward-compatible module aliases to the layers above
+│   ├── agent/                          <- Backward-compatible module aliases to the components above
 │   ├── api/                            <- **FastAPI gateway, routers, chat DB & TTS**
 │   │   ├── conn.py                     <- App composition, lifespan, tight CORS & middleware
 │   │   ├── routers/                    <- Domain APIRouters (query, datasets, housekeeper, tts)
@@ -315,28 +315,28 @@ Let's Talk includes built-in Text-to-Speech (TTS) powered by
   handled by the `language_ability` fast path in
   `data/dataset/system/edge_cases.json` and cite `text_to_speech`.
 
-### Technical Architecture Overview (6 Functional Layers)
+### Technical Architecture Overview (6 Functional Components)
 
 ```mermaid
 flowchart TB
-    subgraph L6["Layer 6 — Delivery (src/api/, src/frontend/)"]
+    subgraph C6["Component 6 — Delivery Layer (src/api/, src/frontend/)"]
         ui["Streamlit ASGI Shell + Single bridge.py + Workspace & Upload Drawer"]
         routers["FastAPI conn.py (lifespan + tight CORS) + Routers (query, datasets, housekeeper, tts)"]
         tts["tts_service.py & chat_history.py"]
     end
-    subgraph L2["Layer 2 — Guardrails & Fast Paths (src/guardrails/)"]
+    subgraph C2["Component 2 — Guardrails & Fast Paths (src/guardrails/)"]
         guard["input_guard · edge_cases (EN & VI) · policy_learning · edge_learning"]
     end
-    subgraph L3["Layer 3 — Knowledge & Hybrid RAG (src/rag/)"]
+    subgraph C3["Component 3 — Knowledge & Hybrid RAG (src/rag/)"]
         rag["documents · indexer (scoped IDs) · retriever (empty-safe) · generation · pipeline · engine · feedback · eval"]
     end
-    subgraph L4["Layer 4 — Documents & Large-Doc Reader (src/documents/)"]
+    subgraph C4["Component 4 — Documents & Large-Doc Reader (src/documents/)"]
         docs["ocr · store · search · reader · prompt_learner · sql_tool"]
     end
-    subgraph L5["Layer 5 — Operations & Retention (src/housekeeper/)"]
+    subgraph C5["Component 5 — Operations & Retention (src/housekeeper/)"]
         hk["parser · formatters · service"]
     end
-    subgraph L1["Layer 1 — Core Platform & Shared Utils (src/core/)"]
+    subgraph C1["Component 1 — Core Platform & Shared Utils (src/core/)"]
         core["settings · issue_logging · llm · semantic · gateway · text_utils"]
     end
 

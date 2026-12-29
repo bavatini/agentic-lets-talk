@@ -1,4 +1,4 @@
-"""Guardrails layer: deterministic policy checks, edge-case fast paths, and judge-gated learning."""
+"""Guardrails component: deterministic policy checks, edge-case fast paths, and judge-gated learning."""
 
 from src.guardrails.edge_cases import short_circuit_question
 from src.guardrails.edge_learning import (

@@ -193,7 +193,7 @@ To stop: press Ctrl+C in the terminal.
 
 ## RAG Development and Evaluation Workflow
 
-1. Production RAG behavior is implemented under `src/agent/`.
+1. Production logic is organized into 6 functional Components under `src/core/`, `src/guardrails/`, `src/rag/`, `src/documents/`, `src/housekeeper/`, and `src/api/` + `src/frontend/`. Backward-compatible aliases remain under `src/agent/`.
 
 2. Imports formerly under `app.core` and `app.backend` now use `src.agent` and `src.api`, respectively.
 
@@ -243,8 +243,8 @@ configured Gemini-compatible vision model:
    replaced with `.txt`; the filename stem and category are preserved.
 6. Persists approval events in `data/upload_audit.jsonl` and
    `data/manual_uploads.sqlite3`. Rejected and superseded upload artifacts are
-   cleaned up automatically; run `.\.venv\Scripts\python.exe -m src.agent.ingestion.store`
-   to compact local upload/chat storage.
+   cleaned up automatically; run `.\.venv\Scripts\python.exe -m src.documents.store`
+   (or the legacy `src.agent.ingestion.store` alias) to compact local upload/chat storage.
 
 Built-in knowledge belongs under `data/dataset/faq/<category>/`. Approved
 manual uploads belong under `data/dataset/records/<category>/`. Existing approved
@@ -266,7 +266,7 @@ there?" use an allowlisted SQL tool. The model cannot submit arbitrary SQL.
 
 ### Housekeeper (Audit & Clean Oldest Data/Records)
 
-The built-in **Housekeeper** (`src/agent/ingestion/housekeeper.py`) lets users
+The built-in **Housekeeper** (`src/housekeeper/`) lets users
 audit and safely remove the oldest approved records, pending/rejected/superseded
 imports, orphan uploads, chat history, JSONL logs, and TTS cache directly from
 the chat input (English and Vietnamese) or via HTTP endpoints:
@@ -360,19 +360,18 @@ flowchart TB
 
 | Responsibility | Python module |
 | ---------------- | --------------- |
-| Provider and local model clients | `src/agent/models/` |
-| AI policy and provider gateway | `src/agent/gateway/` |
-| Dataset cleaning and chunking | `src/agent/rag/documents.py` |
-| Versioned prompt loading | `src/agent/rag/prompts.py` |
-| Persistent vector index | `src/agent/rag/indexer.py` |
-| Hybrid BM25 + semantic retrieval, RRF, and reranking | `src/agent/rag/retriever.py` |
-| Generation, validation, confidence | `src/agent/rag/generation.py` |
-| End-to-end orchestration | `src/agent/rag/pipeline.py` |
-| Evaluation | `src/agent/evaluation/runner.py` |
-| Query observability | `src/agent/observability/queries.py` |
-| Human review and feedback | `src/agent/feedback/review.py` |
-| Manual OCR upload, approval, and audit | `src/agent/ingestion/` |
-| Text-to-speech synthesis and disk caching | `src/api/tts_service.py` |
+| Core settings, logging, LLM/ML clients, `AIGateway`, text/table utils | `src/core/` (`settings.py`, `issue_logging.py`, `llm.py`, `semantic.py`, `gateway.py`, `text_utils.py`) |
+| Deterministic policy guard, EN/VI edge cases, judge-gated learning | `src/guardrails/` (`input_guard.py`, `edge_cases.py`, `policy_learning.py`, `edge_learning.py`) |
+| Dataset cleaning, chunking, persistent vector + BM25 index | `src/rag/documents.py`, `src/rag/indexer.py` |
+| Hybrid BM25 + semantic retrieval, RRF, and reranking | `src/rag/retriever.py` |
+| Generation, citation validation, confidence, orchestration | `src/rag/generation.py`, `src/rag/pipeline.py`, `src/rag/engine.py` |
+| Evaluation, observability, and human feedback | `src/rag/evaluation.py`, `src/rag/observability.py`, `src/rag/feedback.py` |
+| Vision OCR, HITL upload store, category prompt learner, large-doc search/reader, allowlisted SQL tool | `src/documents/` (`ocr.py`, `store.py`, `prompt_learner.py`, `search.py`, `reader.py`, `sql_tool.py`) |
+| Operations & two-step retention (Housekeeper) | `src/housekeeper/` (`parser.py`, `formatters.py`, `service.py`) |
+| FastAPI gateway, domain routers, chat history & TTS | `src/api/conn.py`, `src/api/routers/`, `src/api/chat_history.py`, `src/api/tts_service.py` |
+| Starlette ASGI Streamlit shell & single-source JS bridge | `src/frontend/index.py`, `src/frontend/components/bridge.py`, `src/frontend/components/ui.py` |
+
+> **Backward compatibility:** 1-to-1 `sys.modules` alias shims under `src/agent/` continue to forward legacy import paths to the canonical Component modules above.
 
 - Conversational edge cases and language capability responses are configured in `data/dataset/system/edge_cases.json`. Each category supports exact `phrases`, phrase-specific `answers`, regular-expression `patterns`, and a default `answer`.
 - Welcome-screen suggestions are configured in `data/dataset/system/suggestions.json` and reload automatically when the file changes.
@@ -380,8 +379,8 @@ flowchart TB
 - Ambiguous responses that include `Option: ...` lines are rendered as interactive clarification buttons in the chat UI.
 - The configuration files reload automatically when changed, so greetings, farewells, gratitude, motivation, disappointment, noise, and off-topic responses can be updated without changing Python code.
 
-- AI policy enforcement is configured separately in `data/dataset/system/policies.json` and executed by `src/agent/gateway/input_guard.py`.
-Provider access for RAG generation and background learning is centralized in `src/agent/gateway/client.py`.
+- AI policy enforcement is configured separately in `data/dataset/system/policies.json` and executed by `src/guardrails/input_guard.py`.
+Provider access for RAG generation and background learning is centralized in `src/core/gateway.py`.
 - Unmatched user input is evaluated asynchronously for possible new policy patterns. Proposals are stored in `data/policy_proposals.jsonl` without the raw question, independently judged, and applied only when confidence is at least `0.95`.
 
 - When a question has no relevant documentation, the LLM also classifies it in a background thread. Candidate conversational edge cases are deduplicated into `data/edge_case_proposals.jsonl`.
@@ -390,7 +389,7 @@ Proposals judged valid with confidence of at least `0.90` are marked `approved: 
 Judge reason and confidence remain in the queue for audit. Rejected proposals retain `approved: false`.
 
 - Low-confidence, non-noise questions are automatically deduplicated into `data/review_queue.jsonl`.
-- A maintainer can record trusted human review decisions with `save_feedback()` in `src/agent/feedback/review.py`.
+- A maintainer can record trusted human review decisions with `save_feedback()` in `src/rag/feedback.py`.
 - Reviewed edits are stored in `data/feedback.jsonl` and exported into `data/dataset/faq/product/reviewed_answers.txt`.
 - The next query detects the change and refreshes the vector index, so approved corrections become retrievable without restarting the application.
 
@@ -401,13 +400,13 @@ Judge reason and confidence remain in the queue for audit. Rejected proposals re
 **Step 2.** Build or refresh the persistent index:
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.agent.rag.indexer
+.\.venv\Scripts\python.exe -m src.rag.indexer
 ```
 
 **Step 3.** Run the retrieval and answer evaluation workflow
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.agent.evaluation.runner
+.\.venv\Scripts\python.exe -m src.rag.evaluation
 ```
 
 **Step 4.** Start the production API and UI
@@ -416,14 +415,14 @@ Judge reason and confidence remain in the queue for audit. Rejected proposals re
 .\.venv\Scripts\python.exe main.py
 ```
 
-The index automatically rebuilds when files under `data/dataset/` change. Add failing production questions to `DEFAULT_GOLDEN_SET` in `src/agent/evaluation/runner.py` or load review-derived cases with `feedback_to_golden()` from `src/agent/feedback/review.py`.
+The index automatically rebuilds when files under `data/dataset/` change. Add failing production questions to `DEFAULT_GOLDEN_SET` in `src/rag/evaluation.py` or load review-derived cases with `feedback_to_golden()` from `src/rag/feedback.py`.
 
 ## Result & Performance Evaluation
 
 ### Latest executable evaluation
 
 - **Evaluation date:** 2026-12-22
-- **Runner:** `src/agent/evaluation/runner.py`
+- **Runner:** `src/rag/evaluation.py`
 - **Model:** `gemini-3.5-flash`
 - **Index:** 47 chunks loaded from the persistent ChromaDB index
 - **Evaluation set:** 2 pricing-policy golden cases
@@ -450,7 +449,7 @@ The index automatically rebuilds when files under `data/dataset/` change. Add fa
 ### Reproduce
 
 ```powershell
-.\.venv\Scripts\python.exe -m src.agent.evaluation.runner
+.\.venv\Scripts\python.exe -m src.rag.evaluation
 ```
 
 ### Interpretation and limitations
@@ -532,11 +531,11 @@ The application accepts any OpenAI-compatible API through these variables:
 | Uploaded documents | Use the **Upload Document** drawer; approved files are stored under `data/dataset/records/<category>/` |
 | Welcome suggestions | Edit `data/dataset/system/suggestions.json` |
 | Edge cases & policies | Edit `data/dataset/system/edge_cases.json` and `data/dataset/system/policies.json` |
-| OCR extraction prompts | Edit base prompt `data/prompts/extraction.txt`; category-learned prompts are stored under `data/prompts/cooking/` (via `PROMPT_VERSION` in `src/agent/settings.py`) |
-| Chunk size | `CHUNK_SIZE` in `src/agent/settings.py` (300 for short support documents, 600 for longer docs) |
-| Product name | `product_name=` in `src/agent/rag/pipeline.py` `query()` method |
+| OCR extraction prompts | Edit base prompt `data/prompts/extraction.txt`; category-learned prompts are stored under `data/prompts/cooking/` (via `PROMPT_VERSION` in `src/core/settings.py`) |
+| Chunk size | `CHUNK_SIZE` in `src/core/settings.py` (300 for short support documents, 600 for longer docs) |
+| Product name | `product_name=` in `src/rag/pipeline.py` `query()` method |
 | Persona + rules | Edit `data/prompts/system.txt` and `data/prompts/user_template.txt` |
-| Collection name | `COLLECTION_NAME` in `src/agent/settings.py` |
+| Collection name | `COLLECTION_NAME` in `src/core/settings.py` |
 
 After changing documents: delete the data/index_store/chroma_db folder.
 The index will be rebuilt automatically on the next launch.

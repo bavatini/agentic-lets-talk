@@ -164,7 +164,7 @@ class ProjectStructureTests(unittest.TestCase):
         urlopen.assert_called_once_with("http://custom-api:8090/health", timeout=2)
         browser.assert_called_once_with("http://custom-ui:8509")
 
-    def test_six_cluster_packages_alias_legacy_agent_modules(self):
+    def test_six_component_packages_alias_legacy_agent_modules(self):
         import src.agent.evaluation.runner as legacy_eval
         import src.agent.feedback.review as legacy_feedback
         import src.agent.gateway.client as legacy_gateway

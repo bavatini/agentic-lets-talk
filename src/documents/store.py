@@ -489,7 +489,7 @@ class ManualUploadStore:
         if status:
             query += " WHERE status = ?"
             params = (status,)
-        query += " ORDER BY created_at DESC"
+        query += " ORDER BY created_at DESC, rowid DESC"
         with self._connect() as connection:
             rows = connection.execute(query, params).fetchall()
         return [self._serialize_import(row) for row in rows]

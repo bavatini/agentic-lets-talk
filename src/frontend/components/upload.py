@@ -5,6 +5,7 @@ import getpass
 import math
 import threading
 import time
+import uuid
 from html import escape
 
 import requests
@@ -290,6 +291,328 @@ def _build_extracting_status_html(
     )
 
 
+@st.cache_resource
+def _extraction_job_store() -> dict[str, dict]:
+    return {}
+
+
+def _is_extraction_active() -> bool:
+    return bool(
+        st.session_state.get("upload_extraction_in_progress")
+        or st.session_state.get("active_extraction_job_id")
+    )
+
+
+def _post_single_upload(
+    file_name: str,
+    file_bytes: bytes,
+    file_type: str,
+    upload_category: str,
+    session=None,
+) -> tuple[dict, bool, str | None]:
+    poster = session.post if session is not None else requests.post
+    try:
+        response = poster(
+            f"{API_URL}/datasets/imports",
+            files={"file": (file_name, file_bytes, file_type)},
+            data={"category": upload_category},
+            timeout=600,
+        )
+    except requests.RequestException as exc:
+        issue_logger.error(
+            "Dataset upload request failed: %s", type(exc).__name__
+        )
+        error_msg = (
+            "Extraction timed out while processing this document. "
+            "Try again or split very large PDFs into smaller parts."
+            if isinstance(exc, requests.Timeout)
+            else "Unable to reach the dataset import service."
+        )
+        return {"filename": file_name, "error": error_msg}, False, None
+
+    if response.ok:
+        staged = response.json()
+        staged_entry = {
+            "filename": file_name,
+            "record_key": staged.get("record_key", file_name),
+            "changes": staged.get("changes", []),
+        }
+        staged_id = staged.get("id")
+        if staged_id:
+            staged_entry["import_id"] = staged_id
+        return staged_entry, True, staged_id
+
+    try:
+        detail = response.json().get("detail")
+    except (ValueError, AttributeError):
+        detail = None
+    return (
+        {
+            "filename": file_name,
+            "error": detail or "Dataset extraction failed.",
+        },
+        False,
+        None,
+    )
+
+
+def _cleanup_cancelled_imports(import_ids: list[str], reviewer: str = "") -> int:
+    unique_ids = list(dict.fromkeys(i for i in import_ids if i))
+    if not unique_ids:
+        return 0
+    try:
+        response = requests.post(
+            f"{API_URL}/datasets/imports/review-batch",
+            json={
+                "import_ids": unique_ids,
+                "decision": "reject",
+                "reviewer": reviewer or getpass.getuser(),
+                "reason": "Extraction cancelled by user",
+            },
+            timeout=30,
+        )
+    except requests.RequestException as exc:
+        issue_logger.error(
+            "Cancelled upload cleanup request failed: %s", type(exc).__name__
+        )
+        return 0
+    if not response.ok:
+        issue_logger.error(
+            "Cancelled upload cleanup returned HTTP %s", response.status_code
+        )
+        return 0
+    return len(unique_ids)
+
+
+def _extraction_worker(
+    job_id: str,
+    file_payloads: list[dict],
+    upload_category: str,
+    reviewer: str,
+) -> None:
+    store = _extraction_job_store()
+    job = store.get(job_id)
+    if not job:
+        return
+    total = len(file_payloads)
+    session = job["session"]
+    try:
+        for index, payload in enumerate(file_payloads, start=1):
+            if job["cancelled"].is_set():
+                break
+            start_pct = int(round(((index - 1) / total) * 100)) if total > 0 else 0
+            end_pct = int(round((index / total) * 100)) if total > 0 else 100
+            with job["lock"]:
+                job["current_index"] = index
+                job["current_filename"] = payload["name"]
+                job["current_size"] = len(payload["bytes"])
+                job["current_started_at"] = time.monotonic()
+                job["last_pct"] = start_pct
+            entry, ok, staged_id = _post_single_upload(
+                payload["name"],
+                payload["bytes"],
+                payload["type"],
+                upload_category,
+                session=session,
+            )
+            if job["cancelled"].is_set():
+                if staged_id:
+                    _cleanup_cancelled_imports([staged_id], reviewer)
+                break
+            with job["lock"]:
+                job["results"].append(entry)
+                if staged_id:
+                    job["staged_import_ids"].append(staged_id)
+                if ok:
+                    job["succeeded"] = True
+                job["last_pct"] = end_pct
+    finally:
+        try:
+            session.close()
+        except Exception:
+            pass
+        if job["cancelled"].is_set():
+            with job["lock"]:
+                leftover_ids = list(job["staged_import_ids"])
+                job["staged_import_ids"].clear()
+            if leftover_ids:
+                _cleanup_cancelled_imports(leftover_ids, reviewer)
+        job["complete"].set()
+        if job["cancelled"].is_set():
+            store.pop(job_id, None)
+
+
+def _start_extraction_job(uploaded_files: list, upload_category: str) -> str:
+    file_payloads = [
+        {
+            "name": uploaded_file.name,
+            "type": uploaded_file.type or "application/octet-stream",
+            "bytes": uploaded_file.getvalue(),
+        }
+        for uploaded_file in uploaded_files
+    ]
+    job_id = uuid.uuid4().hex
+    reviewer = getpass.getuser()
+    first = file_payloads[0] if file_payloads else {"name": "", "bytes": b""}
+    job = {
+        "lock": threading.Lock(),
+        "cancelled": threading.Event(),
+        "complete": threading.Event(),
+        "session": requests.Session(),
+        "total": len(file_payloads),
+        "current_index": 1,
+        "current_filename": first["name"],
+        "current_size": len(first["bytes"]),
+        "current_started_at": time.monotonic(),
+        "last_pct": 0,
+        "results": [],
+        "staged_import_ids": [],
+        "succeeded": False,
+    }
+    _extraction_job_store()[job_id] = job
+    st.session_state["active_extraction_job_id"] = job_id
+    st.session_state["upload_extraction_in_progress"] = True
+    st.session_state.pop("confirm_cancel_extraction", None)
+    st.session_state.latest_upload_category = upload_category
+    threading.Thread(
+        target=_extraction_worker,
+        args=(job_id, file_payloads, upload_category, reviewer),
+        daemon=True,
+    ).start()
+    return job_id
+
+
+def _finish_extraction_job(job_id: str, upload_category: str = "") -> None:
+    job = _extraction_job_store().pop(job_id, None)
+    st.session_state.pop("active_extraction_job_id", None)
+    st.session_state.pop("confirm_cancel_extraction", None)
+    st.session_state["upload_extraction_in_progress"] = False
+    if not job or job["cancelled"].is_set():
+        return
+    with job["lock"]:
+        results = list(job["results"])
+        succeeded = bool(job["succeeded"])
+    st.session_state.chat_upload_results = results
+    if succeeded:
+        if upload_category:
+            st.session_state.latest_upload_category = upload_category
+        _load_existing_categories.clear()
+        st.session_state.upload_file_nonce = (
+            st.session_state.get("upload_file_nonce", 0) + 1
+        )
+        _load_pending_imports()
+
+
+def _request_cancel_extraction() -> None:
+    st.session_state["confirm_cancel_extraction"] = True
+
+
+def _dismiss_cancel_extraction() -> None:
+    st.session_state["confirm_cancel_extraction"] = False
+
+
+def _cancel_extraction() -> None:
+    job_id = st.session_state.pop("active_extraction_job_id", None)
+    st.session_state.pop("confirm_cancel_extraction", None)
+    st.session_state["upload_extraction_in_progress"] = False
+    store = _extraction_job_store()
+    job = store.get(job_id) if job_id else None
+    if job is not None:
+        job["cancelled"].set()
+        try:
+            job["session"].close()
+        except Exception:
+            pass
+        with job["lock"]:
+            staged_ids = list(job["staged_import_ids"])
+            job["staged_import_ids"].clear()
+        if staged_ids:
+            _cleanup_cancelled_imports(staged_ids, getpass.getuser())
+        if job["complete"].is_set():
+            store.pop(job_id, None)
+    st.session_state.chat_upload_results = []
+    st.session_state.upload_file_nonce = (
+        st.session_state.get("upload_file_nonce", 0) + 1
+    )
+    _load_pending_imports()
+    st.session_state.upload_review_notice = {
+        "type": "warning",
+        "message": "Extraction cancelled and uploaded files removed.",
+    }
+
+
+@st.fragment(run_every=0.2)
+def _render_extraction_progress() -> None:
+    job_id = st.session_state.get("active_extraction_job_id")
+    if not job_id:
+        st.session_state["upload_extraction_in_progress"] = False
+        st.rerun(scope="app")
+        return
+    job = _extraction_job_store().get(job_id)
+    if not job:
+        st.session_state.pop("active_extraction_job_id", None)
+        st.session_state["upload_extraction_in_progress"] = False
+        st.rerun(scope="app")
+        return
+    if job["complete"].is_set():
+        _finish_extraction_job(
+            job_id, st.session_state.get("upload_category", "")
+        )
+        st.rerun(scope="app")
+        return
+    with job["lock"]:
+        total = max(1, int(job["total"]))
+        index = max(1, min(total, int(job["current_index"])))
+        filename = str(job["current_filename"])
+        size_bytes = int(job["current_size"])
+        started_at = float(job["current_started_at"])
+        last_pct = int(job["last_pct"])
+    start_pct = ((index - 1) / total) * 100.0
+    end_pct = (index / total) * 100.0
+    tau = max(12.0, min(90.0, size_bytes / (150 * 1024)))
+    in_flight = min(0.95, 1.0 - math.exp(-(time.monotonic() - started_at) / tau))
+    computed_pct = min(
+        99, int(round(start_pct + (end_pct - start_pct) * in_flight))
+    )
+    pct = max(last_pct, computed_pct)
+    with job["lock"]:
+        if pct > job["last_pct"]:
+            job["last_pct"] = pct
+    with st.container(key="upload_extract_inline_row"):
+        st.markdown(
+            _build_extracting_status_html(filename, index, total, pct),
+            unsafe_allow_html=True,
+        )
+        if not st.session_state.get("confirm_cancel_extraction"):
+            st.button(
+                "Cancel",
+                key="cancel_dataset_extraction",
+                type="secondary",
+                help="Cancel extraction and remove uploaded files",
+                on_click=_request_cancel_extraction,
+            )
+    if st.session_state.get("confirm_cancel_extraction"):
+        with st.container(key="upload_extract_cancel_confirm_row"):
+            st.markdown(
+                '<span class="upload-cancel-confirm-text">Cancel extraction?</span>',
+                unsafe_allow_html=True,
+            )
+            st.button(
+                "Yes, cancel",
+                key="confirm_cancel_dataset_extraction",
+                type="secondary",
+                help="Confirm cancelling extraction and removing uploaded files",
+                on_click=_cancel_extraction,
+            )
+            st.button(
+                "Keep",
+                key="dismiss_cancel_dataset_extraction",
+                type="secondary",
+                help="Keep extracting",
+                on_click=_dismiss_cancel_extraction,
+            )
+
+
 def _extract_uploaded_files(
     uploaded_files: list,
     upload_category: str,
@@ -316,15 +639,9 @@ def _extract_uploaded_files(
             outcome: dict = {}
 
             def _post_upload() -> None:
-                try:
-                    outcome["response"] = requests.post(
-                        f"{API_URL}/datasets/imports",
-                        files={"file": (file_name, file_bytes, file_type)},
-                        data={"category": upload_category},
-                        timeout=600,
-                    )
-                except requests.RequestException as exc:
-                    outcome["error"] = exc
+                outcome["result"] = _post_single_upload(
+                    file_name, file_bytes, file_type, upload_category
+                )
 
             worker = threading.Thread(target=_post_upload, daemon=True)
             started_at = time.monotonic()
@@ -350,47 +667,10 @@ def _extract_uploaded_files(
                         unsafe_allow_html=True,
                     )
 
-            if "error" in outcome:
-                exc = outcome["error"]
-                issue_logger.error(
-                    "Dataset upload request failed: %s", type(exc).__name__
-                )
-                error_msg = (
-                    "Extraction timed out while processing this document. "
-                    "Try again or split very large PDFs into smaller parts."
-                    if isinstance(exc, requests.Timeout)
-                    else "Unable to reach the dataset import service."
-                )
-                results.append(
-                    {
-                        "filename": file_name,
-                        "error": error_msg,
-                    }
-                )
-            else:
-                response = outcome["response"]
-                if response.ok:
-                    staged = response.json()
-                    succeeded = True
-                    staged_entry = {
-                        "filename": file_name,
-                        "record_key": staged.get("record_key", file_name),
-                        "changes": staged.get("changes", []),
-                    }
-                    if staged.get("id"):
-                        staged_entry["import_id"] = staged["id"]
-                    results.append(staged_entry)
-                else:
-                    try:
-                        detail = response.json().get("detail")
-                    except (ValueError, AttributeError):
-                        detail = None
-                    results.append(
-                        {
-                            "filename": file_name,
-                            "error": detail or "Dataset extraction failed.",
-                        }
-                    )
+            entry, ok, _staged_id = outcome["result"]
+            if ok:
+                succeeded = True
+            results.append(entry)
             final_pct = int(round(end_pct))
             status_text.markdown(
                 _build_extracting_status_html(
@@ -422,8 +702,8 @@ def _render_staging_form():
         current_category = st.session_state.get("upload_category")
         category_options: list[str] = []
         for candidate in [
-            *existing_categories,
             latest_category,
+            *existing_categories,
             current_category,
         ]:
             if isinstance(candidate, str):
@@ -457,11 +737,13 @@ def _render_staging_form():
             or ""
         ).strip()
         file_nonce = st.session_state.get("upload_file_nonce", 0)
+        is_job_running = bool(st.session_state.get("active_extraction_job_id"))
         uploaded_files = (
             st.file_uploader(
                 "Upload sources for the new knowledge",
                 type=["png", "jpg", "jpeg", "pdf", "txt", "csv", "md"],
                 accept_multiple_files=True,
+                disabled=is_job_running,
                 key=f"dataset_upload_file_{file_nonce}",
             )
             or []
@@ -471,9 +753,7 @@ def _render_staging_form():
             if len(uploaded_files) > 1
             else "Extract"
         )
-        is_extracting = bool(
-            st.session_state.get("upload_extraction_in_progress")
-        )
+        is_extracting = _is_extraction_active()
         with st.container(key="upload_primary_actions"):
             extract_clicked = st.button(
                 extract_label,
@@ -1091,13 +1371,21 @@ def render_upload_popup() -> None:
             "</div>",
             unsafe_allow_html=True,
         )
+        is_extracting = _is_extraction_active()
         if st.button(
             "×",
             key="close_knowledge_upload_drawer",
             help="Close knowledge uploads",
             type="secondary",
+            disabled=is_extracting,
         ):
+            if st.session_state.get("active_extraction_job_id"):
+                _cancel_extraction()
+            st.session_state.pop("confirm_cancel_extraction", None)
             st.session_state["upload_extraction_in_progress"] = False
+            st.session_state.upload_file_nonce = (
+                st.session_state.get("upload_file_nonce", 0) + 1
+            )
             st.session_state.knowledge_upload_open = False
             st.rerun()
         notice_slot = st.empty()
@@ -1137,18 +1425,34 @@ def render_upload_popup() -> None:
             st.session_state.chat_upload_results = []
             with status_slot:
                 _load_pending_imports()
-        if extract_clicked:
+        active_job_id = st.session_state.get("active_extraction_job_id")
+        if extract_clicked and not active_job_id:
             if uploaded_files and upload_category:
                 review_slot.empty()
                 try:
-                    _extract_uploaded_files(
-                        uploaded_files, upload_category, status_slot
+                    active_job_id = _start_extraction_job(
+                        uploaded_files, upload_category
                     )
-                finally:
+                except Exception:
+                    st.session_state.pop("active_extraction_job_id", None)
                     st.session_state["upload_extraction_in_progress"] = False
-                st.rerun()
-            else:
-                st.session_state["upload_extraction_in_progress"] = False
+                    raise
+                job = _extraction_job_store().get(active_job_id)
+                if job is not None:
+                    job["complete"].wait(0.05)
+                if job is None or job["complete"].is_set():
+                    _finish_extraction_job(active_job_id, upload_category)
+                    st.rerun()
+                with status_slot.container():
+                    _render_extraction_progress()
+                return
+            st.session_state["upload_extraction_in_progress"] = False
+            st.rerun()
+        elif active_job_id:
+            review_slot.empty()
+            with status_slot.container():
+                _render_extraction_progress()
+            return
         _render_review_queue(review_slot)
 
 

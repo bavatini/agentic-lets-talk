@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from urllib.parse import quote
 
-from fastapi import APIRouter, File, Form, HTTPException, UploadFile
+from fastapi import APIRouter, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from openai import APIConnectionError, APIStatusError
 from pydantic import BaseModel, Field
@@ -94,6 +94,7 @@ async def _stage_uploaded_file(
     file: UploadFile,
     normalized_category: str,
     allow_duplicate: bool = True,
+    request: Request | None = None,
 ) -> dict:
     from src.api import conn
 
@@ -133,12 +134,19 @@ async def _stage_uploaded_file(
             content,
             normalized_category,
         )
+        if request is not None and await request.is_disconnected():
+            raise HTTPException(
+                status_code=499,
+                detail="Upload extraction cancelled by client.",
+            )
         return conn.upload_store.create_import(
             file.filename or "upload",
             content,
             extracted,
             media_type=media_type,
         )
+    except HTTPException:
+        raise
     except ValueError as exc:
         conn.issue_logger.error("Dataset OCR extraction failed: %s", type(exc).__name__)
         raise HTTPException(status_code=422, detail=str(exc)) from exc
@@ -158,13 +166,17 @@ async def _stage_uploaded_file(
     summary="OCR and stage a manual dataset upload for HR review",
 )
 async def create_dataset_import(
+    request: Request,
     file: UploadFile = File(...),
     category: str = Form(..., min_length=1, max_length=100),
     allow_duplicate: bool = Form(default=True),
 ):
     normalized_category = _normalize_upload_category(category)
     return await _stage_uploaded_file(
-        file, normalized_category, allow_duplicate=allow_duplicate
+        file,
+        normalized_category,
+        allow_duplicate=allow_duplicate,
+        request=request,
     )
 
 

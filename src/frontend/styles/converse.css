@@ -1564,6 +1564,119 @@ body[data-theme="dark"] .st-key-knowledge_upload_drawer [data-testid="stExpander
     flex: 0 0 auto;
 }
 
+.st-key-upload_extract_inline_row,
+.st-key-upload_extract_cancel_confirm_row {
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: wrap !important;
+    align-items: center !important;
+    justify-content: flex-start !important;
+    gap: 8px !important;
+    width: 100% !important;
+    margin: 4px 0 !important;
+    padding: 0 !important;
+}
+
+.st-key-upload_extract_cancel_confirm_row {
+    margin: 4px 0 2px !important;
+}
+
+.st-key-upload_extract_inline_row > [data-testid="stElementContainer"],
+.st-key-upload_extract_inline_row [data-testid="stMarkdown"],
+.st-key-upload_extract_inline_row [data-testid="stMarkdownContainer"],
+.st-key-upload_extract_inline_row [data-testid="stButton"],
+.st-key-upload_extract_cancel_confirm_row > [data-testid="stElementContainer"],
+.st-key-upload_extract_cancel_confirm_row [data-testid="stMarkdown"],
+.st-key-upload_extract_cancel_confirm_row [data-testid="stMarkdownContainer"],
+.st-key-upload_extract_cancel_confirm_row [data-testid="stMarkdownContainer"] p,
+.st-key-upload_extract_cancel_confirm_row [data-testid="stButton"] {
+    display: inline-flex !important;
+    align-items: center !important;
+    width: auto !important;
+    min-height: 0 !important;
+    margin: 0 !important;
+    padding: 0 !important;
+}
+
+.st-key-upload_extract_inline_row .upload-extract-status {
+    margin: 0 !important;
+    padding: 0 !important;
+    align-items: center !important;
+    line-height: 1.4 !important;
+}
+
+.upload-cancel-confirm-text {
+    display: inline-flex;
+    align-items: center;
+    min-height: 24px;
+    font-size: 0.85rem;
+    font-weight: 500;
+    line-height: 1.4;
+    color: var(--danger-strong);
+    white-space: nowrap;
+}
+
+.st-key-cancel_dataset_extraction button,
+.st-key-confirm_cancel_dataset_extraction button,
+.st-key-dismiss_cancel_dataset_extraction button {
+    display: inline-flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    min-height: 24px !important;
+    height: 24px !important;
+    padding: 0 8px !important;
+    border-radius: 7px !important;
+    font-size: 0.85rem !important;
+    line-height: 1.4 !important;
+    box-shadow: none !important;
+    transition: background 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.st-key-cancel_dataset_extraction button,
+.st-key-dismiss_cancel_dataset_extraction button {
+    border: 1px solid transparent !important;
+    background: transparent !important;
+    color: var(--muted) !important;
+    font-weight: 500 !important;
+}
+
+.st-key-confirm_cancel_dataset_extraction button {
+    border: 1px solid var(--danger) !important;
+    background: var(--danger-soft) !important;
+    color: var(--danger-strong) !important;
+    font-weight: 600 !important;
+}
+
+.st-key-cancel_dataset_extraction button p,
+.st-key-confirm_cancel_dataset_extraction button p,
+.st-key-dismiss_cancel_dataset_extraction button p {
+    margin: 0 !important;
+    padding: 0 !important;
+    font-size: 0.85rem !important;
+    line-height: 1.4 !important;
+}
+
+.st-key-cancel_dataset_extraction button:hover:not(:disabled),
+.st-key-cancel_dataset_extraction button:focus-visible {
+    border-color: var(--danger) !important;
+    background: var(--danger-soft) !important;
+    color: var(--danger-strong) !important;
+}
+
+.st-key-confirm_cancel_dataset_extraction button:hover:not(:disabled),
+.st-key-confirm_cancel_dataset_extraction button:focus-visible {
+    border-color: var(--danger) !important;
+    background: var(--danger) !important;
+    color: var(--on-accent) !important;
+}
+
+.st-key-dismiss_cancel_dataset_extraction button:hover:not(:disabled),
+.st-key-dismiss_cancel_dataset_extraction button:focus-visible {
+    border-color: var(--control-border) !important;
+    background: var(--surface) !important;
+    color: var(--text) !important;
+}
+
 @keyframes bavatini-extract-shimmer {
     0% {
         background-position: 120% 0;
@@ -1671,10 +1784,16 @@ body:has(.st-key-knowledge_upload_drawer) [data-testid="stBottom"] {
     color: var(--brand-purple) !important;
 }
 
-.st-key-knowledge_upload_drawer .st-key-close_knowledge_upload_drawer button:hover {
+.st-key-knowledge_upload_drawer .st-key-close_knowledge_upload_drawer button:hover:not(:disabled) {
     border-color: rgba(124, 58, 237, 0.4) !important;
     background: var(--brand-purple-soft) !important;
     color: var(--brand-purple) !important;
+}
+
+.st-key-knowledge_upload_drawer .st-key-close_knowledge_upload_drawer button:disabled {
+    opacity: 0.38 !important;
+    cursor: not-allowed !important;
+    pointer-events: none !important;
 }
 
 [data-testid="stSidebarCollapsedControl"],
@@ -4017,10 +4136,54 @@ body[data-theme="dark"] .st-key-close_knowledge_upload_drawer button svg {
     color: var(--on-accent) !important;
 }
 
-body[data-theme="dark"] .st-key-close_knowledge_upload_drawer button:hover {
+body[data-theme="dark"] .st-key-close_knowledge_upload_drawer button:hover:not(:disabled) {
     border-color: var(--brand-purple) !important;
     background: var(--brand-purple-soft) !important;
     color: var(--brand-purple) !important;
+}
+
+body[data-theme="dark"] .st-key-close_knowledge_upload_drawer button:disabled {
+    opacity: 0.38 !important;
+    cursor: not-allowed !important;
+    pointer-events: none !important;
+}
+
+body[data-theme="dark"] .upload-cancel-confirm-text {
+    color: var(--danger-strong);
+}
+
+body[data-theme="dark"] .st-key-cancel_dataset_extraction button,
+body[data-theme="dark"] .st-key-dismiss_cancel_dataset_extraction button {
+    border-color: transparent !important;
+    background: transparent !important;
+    color: var(--muted) !important;
+}
+
+body[data-theme="dark"] .st-key-confirm_cancel_dataset_extraction button {
+    border-color: var(--danger) !important;
+    background: var(--danger-soft) !important;
+    color: var(--danger-strong) !important;
+}
+
+body[data-theme="dark"] .st-key-cancel_dataset_extraction button:hover:not(:disabled),
+body[data-theme="dark"] .st-key-cancel_dataset_extraction button:focus-visible {
+    border-color: var(--danger) !important;
+    background: var(--danger-soft) !important;
+    color: var(--danger-strong) !important;
+}
+
+body[data-theme="dark"] .st-key-confirm_cancel_dataset_extraction button:hover:not(:disabled),
+body[data-theme="dark"] .st-key-confirm_cancel_dataset_extraction button:focus-visible {
+    border-color: var(--danger) !important;
+    background: var(--danger) !important;
+    color: var(--on-accent) !important;
+}
+
+body[data-theme="dark"] .st-key-dismiss_cancel_dataset_extraction button:hover:not(:disabled),
+body[data-theme="dark"] .st-key-dismiss_cancel_dataset_extraction button:focus-visible {
+    border-color: var(--dark-border) !important;
+    background: var(--surface-raised) !important;
+    color: var(--text) !important;
 }
 
 body[data-theme="dark"] [data-testid="stSidebarCollapsedControl"] button,

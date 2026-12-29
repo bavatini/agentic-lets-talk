@@ -1615,7 +1615,10 @@ class UploadReviewQueueTests(unittest.TestCase):
         fake_review_slot.caption.side_effect = lambda msg: events.append(f"caption:{msg}")
 
         fake_st = Mock()
-        fake_st.session_state = {"pending_dataset_imports": []}
+        fake_st.session_state = {
+            "pending_dataset_imports": [],
+            "upload_extraction_in_progress": True,
+        }
         fake_st.container.return_value.__enter__ = Mock(return_value=None)
         fake_st.container.return_value.__exit__ = Mock(return_value=False)
         fake_st.button.return_value = False
@@ -1634,14 +1637,28 @@ class UploadReviewQueueTests(unittest.TestCase):
             return_value=(True, False, uploaded_files, "hr", fake_status_slot),
         ), patch.object(
             upload_mod,
-            "_extract_uploaded_files",
-            side_effect=lambda *args: events.append("extract"),
-        ) as extract_mock:
+            "_start_extraction_job",
+            side_effect=lambda *args: (events.append("start_job") or "job-1"),
+        ) as start_mock, patch.object(
+            upload_mod,
+            "_extraction_job_store",
+            return_value={},
+        ), patch.object(
+            upload_mod,
+            "_finish_extraction_job",
+            side_effect=lambda *args: events.append("finish_job"),
+        ) as finish_mock:
             with self.assertRaisesRegex(RuntimeError, "rerun-called"):
                 upload_mod.render_upload_popup()
 
-        extract_mock.assert_called_once_with(uploaded_files, "hr", fake_status_slot)
-        self.assertEqual(events, ["review_empty", "extract", "rerun"])
+        close_call = next(
+            c for c in fake_st.button.call_args_list
+            if c.kwargs.get("key") == "close_knowledge_upload_drawer"
+        )
+        self.assertTrue(close_call.kwargs.get("disabled"))
+        start_mock.assert_called_once_with(uploaded_files, "hr")
+        finish_mock.assert_called_once_with("job-1", "hr")
+        self.assertEqual(events, ["review_empty", "start_job", "finish_job", "rerun"])
 
     def test_build_extracting_status_html_escapes_filename_and_is_single_line(self):
         from src.frontend.components import upload as upload_mod
@@ -1723,13 +1740,290 @@ class UploadReviewQueueTests(unittest.TestCase):
             ),
         ), patch.object(
             upload_mod,
-            "_extract_uploaded_files",
+            "_start_extraction_job",
             side_effect=RuntimeError("boom"),
         ):
             with self.assertRaisesRegex(RuntimeError, "boom"):
                 upload_mod.render_upload_popup()
 
+        close_call = next(
+            c for c in fake_st2.button.call_args_list
+            if c.kwargs.get("key") == "close_knowledge_upload_drawer"
+        )
+        self.assertTrue(close_call.kwargs.get("disabled"))
         self.assertFalse(fake_st2.session_state["upload_extraction_in_progress"])
+        self.assertNotIn("active_extraction_job_id", fake_st2.session_state)
+
+    def test_extraction_in_progress_disables_close_and_renders_inline_cancel(self):
+        import threading
+        import time
+        from streamlit.testing.v1 import AppTest
+        from src.frontend.components import upload as upload_mod
+
+        job_id = "job-inline-1"
+        job = {
+            "lock": threading.Lock(),
+            "cancelled": threading.Event(),
+            "complete": threading.Event(),
+            "session": Mock(),
+            "total": 2,
+            "current_index": 1,
+            "current_filename": "doc1.pdf",
+            "current_size": 1024,
+            "current_started_at": time.monotonic(),
+            "last_pct": 4,
+            "results": [],
+            "staged_import_ids": [],
+            "succeeded": False,
+        }
+        store = {job_id: job}
+        app = AppTest.from_function(self._run_review_app)
+        app.session_state["pending_dataset_imports"] = []
+        app.session_state["active_extraction_job_id"] = job_id
+        app.session_state["upload_extraction_in_progress"] = True
+
+        with patch.object(
+            upload_mod, "_extraction_job_store", return_value=store
+        ), patch.object(
+            upload_mod, "_load_existing_categories", return_value=["hr"]
+        ):
+            app.run()
+
+        buttons = {btn.key: btn for btn in app.button}
+        self.assertTrue(buttons["close_knowledge_upload_drawer"].disabled)
+        self.assertTrue(buttons["stage_dataset_upload"].disabled)
+        self.assertTrue(buttons["refresh_pending_reviews"].disabled)
+        self.assertIn("cancel_dataset_extraction", buttons)
+        self.assertEqual(buttons["cancel_dataset_extraction"].label, "Cancel")
+        self.assertFalse(buttons["cancel_dataset_extraction"].disabled)
+        self.assertTrue(
+            any("Extracting (1/2): doc1.pdf" in md.value for md in app.markdown)
+        )
+
+    def test_cancel_extraction_cleans_staged_files_and_reenables_close(self):
+        import threading
+        import time
+        from streamlit.testing.v1 import AppTest
+        from src.frontend.components import upload as upload_mod
+
+        job_id = "job-cancel-1"
+        session_mock = Mock()
+        job = {
+            "lock": threading.Lock(),
+            "cancelled": threading.Event(),
+            "complete": threading.Event(),
+            "session": session_mock,
+            "total": 2,
+            "current_index": 2,
+            "current_filename": "doc2.pdf",
+            "current_size": 2048,
+            "current_started_at": time.monotonic(),
+            "last_pct": 52,
+            "results": [{"filename": "doc1.pdf", "import_id": "imp-staged-1"}],
+            "staged_import_ids": ["imp-staged-1"],
+            "succeeded": True,
+        }
+        store = {job_id: job}
+        app = AppTest.from_function(self._run_review_app)
+        app.session_state["pending_dataset_imports"] = []
+        app.session_state["active_extraction_job_id"] = job_id
+        app.session_state["upload_extraction_in_progress"] = True
+        app.session_state["upload_file_nonce"] = 3
+
+        with patch.object(
+            upload_mod, "_extraction_job_store", return_value=store
+        ), patch.object(
+            upload_mod, "_load_existing_categories", return_value=["hr"]
+        ):
+            app.run()
+
+        cleanup_response = SimpleNamespace(
+            ok=True,
+            status_code=200,
+            json=lambda: {"results": [{"import_id": "imp-staged-1", "ok": True}]},
+        )
+        # Step 1: clicking Cancel opens inline confirmation without aborting
+        with patch.object(
+            upload_mod, "_extraction_job_store", return_value=store
+        ), patch.object(
+            upload_mod, "_load_existing_categories", return_value=["hr"]
+        ), patch.object(
+            upload_mod.requests, "post"
+        ) as post_mock:
+            next(
+                btn for btn in app.button if btn.key == "cancel_dataset_extraction"
+            ).click().run()
+
+        self.assertFalse(job["cancelled"].is_set())
+        post_mock.assert_not_called()
+        buttons = {btn.key: btn for btn in app.button}
+        self.assertTrue(buttons["close_knowledge_upload_drawer"].disabled)
+        self.assertIn("confirm_cancel_dataset_extraction", buttons)
+        self.assertEqual(buttons["confirm_cancel_dataset_extraction"].label, "Yes, cancel")
+        self.assertIn("dismiss_cancel_dataset_extraction", buttons)
+        self.assertEqual(buttons["dismiss_cancel_dataset_extraction"].label, "Keep")
+        self.assertTrue(
+            any("Cancel extraction?" in md.value for md in app.markdown)
+        )
+
+        # Step 2: clicking Keep dismisses confirmation and resumes showing Cancel
+        with patch.object(
+            upload_mod, "_extraction_job_store", return_value=store
+        ), patch.object(
+            upload_mod, "_load_existing_categories", return_value=["hr"]
+        ):
+            next(
+                btn for btn in app.button if btn.key == "dismiss_cancel_dataset_extraction"
+            ).click().run()
+
+        self.assertFalse(job["cancelled"].is_set())
+        button_keys = {btn.key for btn in app.button}
+        self.assertIn("cancel_dataset_extraction", button_keys)
+        self.assertNotIn("confirm_cancel_dataset_extraction", button_keys)
+        self.assertNotIn("dismiss_cancel_dataset_extraction", button_keys)
+
+        # Step 3: clicking Cancel then Yes, cancel aborts, cleans up, and re-enables Close
+        with patch.object(
+            upload_mod, "_extraction_job_store", return_value=store
+        ), patch.object(
+            upload_mod, "_load_existing_categories", return_value=["hr"]
+        ):
+            next(
+                btn for btn in app.button if btn.key == "cancel_dataset_extraction"
+            ).click().run()
+
+        with patch.object(
+            upload_mod, "_extraction_job_store", return_value=store
+        ), patch.object(
+            upload_mod, "_load_existing_categories", return_value=["hr"]
+        ), patch.object(
+            upload_mod, "_load_pending_imports"
+        ) as load_pending, patch.object(
+            upload_mod.requests, "post", return_value=cleanup_response
+        ) as post_mock:
+            next(
+                btn for btn in app.button if btn.key == "confirm_cancel_dataset_extraction"
+            ).click().run()
+
+        self.assertTrue(job["cancelled"].is_set())
+        self.assertNotIn("confirm_cancel_extraction", app.session_state)
+        session_mock.close.assert_called_once()
+        post_mock.assert_called_once()
+        self.assertTrue(
+            post_mock.call_args.args[0].endswith("/datasets/imports/review-batch")
+        )
+        self.assertEqual(
+            post_mock.call_args.kwargs["json"]["import_ids"],
+            ["imp-staged-1"],
+        )
+        self.assertEqual(
+            post_mock.call_args.kwargs["json"]["decision"],
+            "reject",
+        )
+        load_pending.assert_called_once()
+        self.assertEqual(app.session_state["upload_file_nonce"], 4)
+        self.assertFalse(app.session_state["upload_extraction_in_progress"])
+        self.assertNotIn("active_extraction_job_id", app.session_state)
+        self.assertFalse(
+            next(
+                btn
+                for btn in app.button
+                if btn.key == "close_knowledge_upload_drawer"
+            ).disabled
+        )
+        self.assertTrue(
+            any(
+                "Extraction cancelled and uploaded files removed." in msg.value
+                for msg in app.warning
+            )
+        )
+
+    def test_extraction_worker_cleans_late_staged_import_after_cancel(self):
+        import threading
+        import time
+        from src.frontend.components import upload as upload_mod
+
+        job_id = "job-late-1"
+        job = {
+            "lock": threading.Lock(),
+            "cancelled": threading.Event(),
+            "complete": threading.Event(),
+            "session": Mock(),
+            "total": 2,
+            "current_index": 1,
+            "current_filename": "late.pdf",
+            "current_size": 100,
+            "current_started_at": time.monotonic(),
+            "last_pct": 0,
+            "results": [],
+            "staged_import_ids": [],
+            "succeeded": False,
+        }
+        store = {job_id: job}
+
+        def _fake_post(*args, **kwargs):
+            job["cancelled"].set()
+            return (
+                {"filename": "late.pdf", "import_id": "imp-late", "changes": []},
+                True,
+                "imp-late",
+            )
+
+        payloads = [
+            {"name": "late.pdf", "type": "application/pdf", "bytes": b"%PDF-1.4"},
+            {"name": "skipped.pdf", "type": "application/pdf", "bytes": b"%PDF-1.4"},
+        ]
+        with patch.object(
+            upload_mod, "_extraction_job_store", return_value=store
+        ), patch.object(
+            upload_mod, "_post_single_upload", side_effect=_fake_post
+        ) as post_single, patch.object(
+            upload_mod, "_cleanup_cancelled_imports", return_value=1
+        ) as cleanup_mock:
+            upload_mod._extraction_worker(job_id, payloads, "hr", "tester")
+
+        post_single.assert_called_once()
+        cleanup_mock.assert_called_once_with(["imp-late"], "tester")
+        self.assertTrue(job["complete"].is_set())
+        self.assertNotIn(job_id, store)
+
+    def test_stage_uploaded_file_aborts_before_saving_when_client_disconnected(self):
+        import asyncio
+        from fastapi import HTTPException
+        from src.api import conn
+        from src.api.routers.datasets import _stage_uploaded_file
+
+        class _FakeUpload:
+            filename = "scan.txt"
+            content_type = "text/plain"
+
+            async def read(self, size: int = -1):
+                return b"sample text"
+
+        class _DisconnectedRequest:
+            async def is_disconnected(self):
+                return True
+
+        fake_doc = Mock()
+        with patch.object(
+            conn, "extract_dataset_document", return_value=fake_doc
+        ), patch.object(
+            conn, "get_engine", return_value=Mock(gateway=Mock())
+        ), patch.object(
+            conn.upload_store, "create_import"
+        ) as create_import:
+            with self.assertRaises(HTTPException) as ctx:
+                asyncio.run(
+                    _stage_uploaded_file(
+                        _FakeUpload(),
+                        "hr",
+                        allow_duplicate=True,
+                        request=_DisconnectedRequest(),
+                    )
+                )
+
+        self.assertEqual(ctx.exception.status_code, 499)
+        create_import.assert_not_called()
 
     def test_upload_popup_hides_staged_success_banner_but_shows_errors(self):
         from streamlit.testing.v1 import AppTest
@@ -2416,6 +2710,84 @@ class OpenUploadedFileTests(unittest.TestCase):
             )
             get_engine_mock.assert_called_once()
             self.assertIsNotNone(staged["id"])
+
+    def test_categories_order_by_latest_extraction_first(self):
+        from fastapi.testclient import TestClient
+        from src.api import conn as api_conn
+
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            store = ManualUploadStore(
+                root / "uploads.sqlite3",
+                root / "uploads",
+                root / "dataset",
+                root / "audit.jsonl",
+            )
+            (root / "dataset" / "records" / "z-disk-only").mkdir(parents=True)
+            (root / "dataset" / "records" / "a-disk-only").mkdir(parents=True)
+
+            first = store.create_import(
+                "alpha.pdf",
+                b"%PDF-1.4 alpha",
+                self._doc("ALPHA-1", "Alpha", category="alpha-group"),
+                media_type="application/pdf",
+            )
+            store.review(first["id"], "approve", "reviewer-1")
+            store.create_import(
+                "northstar.pdf",
+                b"%PDF-1.4 northstar",
+                self._doc("NS-1", "Northstar", category="northstar-retail-group"),
+                media_type="application/pdf",
+            )
+            store.create_import(
+                "png.pdf",
+                b"%PDF-1.4 png",
+                self._doc("PNG-1", "PNG", category="png-group"),
+                media_type="application/pdf",
+            )
+            rejected = store.create_import(
+                "rej.pdf",
+                b"%PDF-1.4 rej",
+                self._doc("REJ-1", "Rejected", category="rejected-only"),
+                media_type="application/pdf",
+            )
+            store.review(rejected["id"], "reject", "reviewer-1")
+
+            with patch.object(api_conn, "upload_store", store):
+                client = TestClient(api_conn.app)
+                upload_response = client.get("/categories", params={"scope": "upload"})
+
+            self.assertEqual(upload_response.status_code, 200)
+            self.assertEqual(
+                upload_response.json()["categories"],
+                [
+                    "png-group",
+                    "northstar-retail-group",
+                    "alpha-group",
+                    "a-disk-only",
+                    "z-disk-only",
+                ],
+            )
+
+    def test_upload_popup_places_latest_category_first_in_selectbox(self):
+        from streamlit.testing.v1 import AppTest
+
+        with patch(
+            "src.frontend.components.upload._load_existing_categories",
+            return_value=["northstar-retail-group", "png-finance-2025"],
+        ):
+            app = AppTest.from_function(UploadReviewQueueTests._run_review_app)
+            app.session_state["pending_dataset_imports"] = []
+            app.session_state["latest_upload_category"] = "png-group"
+            app.run()
+
+        self.assertEqual(len(app.selectbox), 1)
+        box = app.selectbox[0]
+        self.assertEqual(
+            box.options,
+            ["png-group", "northstar-retail-group", "png-finance-2025"],
+        )
+        self.assertEqual(box.value, "png-group")
 
     def test_upload_popup_renders_searchable_category_selectbox(self):
         from streamlit.testing.v1 import AppTest

@@ -98,23 +98,31 @@ def health():
 def categories(scope: str | None = None):
     from src.api import conn
 
-    upload_categories: set[str] = set()
-    record_root = conn.upload_store.dataset_dir / "records"
-    if record_root.exists():
-        for entry in record_root.iterdir():
-            if entry.is_dir() and entry.name:
-                upload_categories.add(entry.name)
+    ordered_upload: list[str] = []
+    seen_upload: set[str] = set()
     for item in conn.upload_store.list_imports():
         if item.get("status") == "rejected":
             continue
         category = (item.get("extracted") or {}).get("category")
-        if category:
-            upload_categories.add(category)
+        if category and category not in seen_upload:
+            seen_upload.add(category)
+            ordered_upload.append(category)
+
+    disk_only: list[str] = []
+    record_root = conn.upload_store.dataset_dir / "records"
+    if record_root.exists():
+        for entry in record_root.iterdir():
+            if entry.is_dir() and entry.name and entry.name not in seen_upload:
+                seen_upload.add(entry.name)
+                disk_only.append(entry.name)
+    disk_only.sort()
+    ordered_upload.extend(disk_only)
+
     if scope in {"upload", "record", "records"}:
-        return {"categories": sorted(upload_categories)}
+        return {"categories": ordered_upload}
     engine = conn.get_engine()
     indexed_categories = {
         chunk.get("category") for chunk in engine.chunks if chunk.get("category")
     }
-    ordered = sorted(upload_categories) + sorted(indexed_categories - upload_categories)
+    ordered = ordered_upload + sorted(indexed_categories - seen_upload)
     return {"categories": ordered or ["product", "features", "troubleshooting"]}

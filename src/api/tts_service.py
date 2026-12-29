@@ -1,6 +1,8 @@
+import asyncio
 import hashlib
 import os
 import re
+import socket
 import time
 import unicodedata
 import uuid
@@ -8,13 +10,28 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import AsyncGenerator
 
+import aiohttp
+from aiohttp import ClientError
 import edge_tts
+from edge_tts.exceptions import EdgeTTSException
+
+from src.core.text_utils import normalize_markdown_for_speech
 
 CACHE_DIR = Path(__file__).resolve().parents[2] / "data" / "tts_cache"
 CACHE_DIR.mkdir(parents=True, exist_ok=True)
 DEFAULT_CACHE_MAX_MB = 50
 DEFAULT_CACHE_MAX_FILES = 200
 _STALE_TMP_SECONDS = 300
+EDGE_CONNECT_TIMEOUT_SECONDS = 8
+EDGE_RECEIVE_TIMEOUT_SECONDS = 20
+EDGE_INNER_MAX_RETRIES = 1
+EDGE_RETRY_BASE_DELAY_SECONDS = 0.35
+_EDGE_RETRYABLE_ERRORS = (
+    ClientError,
+    EdgeTTSException,
+    asyncio.TimeoutError,
+    OSError,
+)
 _MEDIA_EXTENSIONS = {"audio/mpeg": ".mp3", "audio/wav": ".wav"}
 _CACHE_EXTENSIONS = {".mp3", ".wav", ".bin"}
 DEFAULT_ENGLISH_VOICE = "en-US-AriaNeural"
@@ -32,7 +49,10 @@ _VIETNAMESE_DIACRITIC_CHARS = _VIETNAMESE_UNIQUE_CHARS | frozenset(
     "àáâãèéêìíòóôõùúýÀÁÂÃÈÉÊÌÍÒÓÔÕÙÚÝ"
 )
 _VIETNAMESE_SHORT_CUES = frozenset(
-    {"xin", "chào", "tôi", "bạn", "không", "có", "cảm", "cám", "vâng", "dạ"}
+    {
+    "xin", "chào", "tôi", "bạn", "chúng", "ta", "không", "có", "cảm", "cám", 
+    "vâng", "dạ", "đây", "đó", "là", "trước", "sau", "trong", "ngoài", "vừa", "mới", "rồi", "chưa"
+    }
 )
 
 
@@ -86,10 +106,7 @@ def get_cache_limits() -> tuple[int, int]:
 
 def clean_markdown(text: str) -> str:
     """Strip Markdown, URLs, and code blocks so Bavatini reads smoothly."""
-    text = re.sub(r"```[\s\S]*?```", " Code block omitted. ", text)
-    text = re.sub(r"\[([^\]]+)\]\([^\)]+\)", r"\1", text)
-    text = re.sub(r"[#*`_~>|]", "", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return normalize_markdown_for_speech(text)
 
 
 class TTSProvider(ABC):
@@ -102,8 +119,27 @@ class TTSProvider(ABC):
         pass
 
 
+def _resolve_edge_ip_families() -> tuple[int, ...]:
+    """Return ordered address families for Edge TTS connections."""
+    mode = os.getenv("TTS_IP_FAMILY", "ipv4").strip().lower()
+    if mode == "ipv6":
+        return (socket.AF_INET6, socket.AF_INET6, socket.AF_UNSPEC)
+    if mode in ("auto", "any"):
+        return (socket.AF_UNSPEC, socket.AF_INET, socket.AF_UNSPEC)
+    return (socket.AF_INET, socket.AF_INET, socket.AF_UNSPEC)
+
+
 class EdgeTTSProvider(TTSProvider):
-    """Phase 1: Free, zero-CPU Microsoft Neural voices (requires internet)."""
+    """Phase 1: Free, zero-CPU Microsoft Neural voices (requires internet).""" 
+    def __init__(
+        self,
+        connect_timeout: int = EDGE_CONNECT_TIMEOUT_SECONDS,
+        receive_timeout: int = EDGE_RECEIVE_TIMEOUT_SECONDS,
+        retry_delay: float = EDGE_RETRY_BASE_DELAY_SECONDS,
+    ) -> None:
+        self.connect_timeout = connect_timeout
+        self.receive_timeout = receive_timeout
+        self.retry_delay = retry_delay
 
     def media_type(self) -> str:
         return "audio/mpeg"
@@ -113,15 +149,43 @@ class EdgeTTSProvider(TTSProvider):
         pct = round((speed - 1.0) * 100)
         return f"{pct:+d}%"
 
+    def _create_connector(self, family: int) -> aiohttp.TCPConnector:
+        try:
+            return aiohttp.TCPConnector(family=family, force_close=True)
+        except Exception as e:
+            print(f"Failed to create TCP connector for family {family}: {e}")
+            raise
+
     async def stream(self, text: str, voice: str, speed: float) -> AsyncGenerator[bytes, None]:
-        communicate = edge_tts.Communicate(
-            text=text,
-            voice=resolve_tts_voice(text, voice),
-            rate=self._speed_to_rate(speed),
-        )
-        async for chunk in communicate.stream():
-            if chunk["type"] == "audio":
-                yield chunk["data"]
+        resolved_voice = resolve_tts_voice(text, voice)
+        rate = self._speed_to_rate(speed)
+        families = _resolve_edge_ip_families()
+        for attempt, family in enumerate(families):
+            yielded = False
+            connector = self._create_connector(family)
+            try:
+                communicate = edge_tts.Communicate(
+                    text=text,
+                    voice=resolved_voice,
+                    rate=rate,
+                    connector=connector,
+                    connect_timeout=self.connect_timeout,
+                    receive_timeout=self.receive_timeout,
+                    max_retries=EDGE_INNER_MAX_RETRIES,
+                    retry_delay=self.retry_delay,
+                )
+                async for chunk in communicate.stream():
+                    if chunk["type"] == "audio":
+                        yielded = True
+                        yield chunk["data"]
+                return
+            except _EDGE_RETRYABLE_ERRORS:
+                if yielded or attempt >= len(families) - 1:
+                    raise
+            finally:
+                await connector.close()
+            if self.retry_delay > 0:
+                await asyncio.sleep(self.retry_delay * (attempt + 1))
 
 
 class LocalTTSProvider(TTSProvider):

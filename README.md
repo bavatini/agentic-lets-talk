@@ -288,16 +288,96 @@ Let's Talk includes built-in Text-to-Speech (TTS) powered by
   handled by the `language_ability` fast path in
   `data/dataset/system/edge_cases.json` and cite `text_to_speech`.
 
+### Technical Architecture Overview
+
 ```mermaid
-flowchart LR
-    A[Model Clients]          -->     B[Document Preparation]
-    B[Document Preparation]   -->     C[Vector Index]
-    C[Vector Index]           -->     D[Retrieval and Reranking]
-    D[Retrieval and Reranking]-->     E[Answer Generation]
-    E[Answer Generation]      -->     F[API and UI]
-    F[API and UI]             -->     G[Evaluation]
-    G[Evaluation]             -->     H[Human Review]
-    H[Human Review]           -->     G[Approved Corrections]
+flowchart TB
+    subgraph L1["Layer 1 — Launcher & Frontend Shell"]
+        launcher["Dual-Process Launcher (main.py, settings.py)"]
+        asgi["ASGI Boot & Host JS Bridge (index.py, app.py, ui.py)"]
+        chat["Specialist & Chat Workspace (specialist, sidebar, state, converse)"]
+        uploadUI["OCR Upload & HITL Drawer (upload.py)"]
+    end
+
+    subgraph L2["Layer 2 — FastAPI API Gateway (src/api/conn.py)"]
+        apiQ["POST /query, GET /health, GET /categories"]
+        apiHK["GET /housekeeper/audit, POST /housekeeper/clean"]
+        apiTTS["POST /tts"]
+        apiDS["/datasets/imports*, /file, /metrics, /audit"]
+    end
+
+    subgraph L3["Layer 3 — Core Functional Engines"]
+        policy["Policy Guard & Learn-It (input_guard.py)"]
+        hkSql["SQL Tool & Housekeeper (sql_tool.py, housekeeper.py)"]
+        openDoc["Large-Doc Verbatim Reader (store.py, pipeline.py)"]
+        edge["Conversational Short-Circuit (edge_cases.py)"]
+        ttsSvc["Multilingual TTS Service (tts_service.py)"]
+        rag["Hybrid RAG & Indexer (documents, indexer, retriever)"]
+        gen["Grounded Generation & AIGateway (generation, client)"]
+        learn["Self-Learning, Feedback & Eval (policy/edge_learning, review, runner)"]
+        ocr["Vision OCR & Prompt Learner (ocr.py, prompts.py)"]
+        upStore["HITL Upload Store (store.py)"]
+    end
+
+    subgraph L4["Layer 4 — External AI & Local ML Runtimes"]
+        ml["Local Semantic Models (bge-small-en, ms-marco)"]
+        llm["OpenAI-Compatible LLM & Vision API"]
+        edgeCloud["Microsoft Edge Neural TTS"]
+    end
+
+    subgraph L5["Layer 5 — Local Storage & Config (data/)"]
+        dbIdx["Vector & Chunk Store (chroma_db, chunks.pkl)"]
+        dbDS["Dataset & System JSON (faq, records, system)"]
+        dbChat["Chat History SQLite (chat_history.sqlite3)"]
+        dbLogs["JSONL Logs, issue.log & tts_cache"]
+        dbUp["Uploads SQLite, Originals & cooking Prompts"]
+    end
+
+    launcher -.->|"spawn + poll /health"| apiQ
+    launcher -.->|"spawn Streamlit"| asgi
+    asgi -->|"host DOM bridge"| chat
+    chat -->|"POST /query"| apiQ
+    chat -.->|"deleted_chat_ids"| apiHK
+    chat -->|"GET /file preview"| apiDS
+    asgi -->|"POST /tts"| apiTTS
+    uploadUI -->|"/datasets/imports*"| apiDS
+
+    apiQ --> policy
+    apiQ -.->|"log + review hook"| learn
+    apiHK --> hkSql
+    apiTTS --> ttsSvc
+    apiDS --> ocr
+    apiDS --> upStore
+
+    policy --> hkSql
+    hkSql --> openDoc
+    openDoc --> edge
+    policy --> rag
+    edge -.->|"miss"| rag
+    rag --> gen
+    gen -.->|"0-hit async"| learn
+    ocr --> upStore
+    upStore -.->|"refresh_knowledge()"| rag
+    openDoc --> upStore
+    hkSql -.->|"prune + reindex"| upStore
+    hkSql -.->|"reindex"| rag
+
+    rag --> ml
+    gen --> llm
+    learn -.->|"judge >= 0.95 / 0.90"| llm
+    ocr --> llm
+    ttsSvc --> edgeCloud
+
+    rag --> dbIdx
+    learn -.->|"apply rules & edits"| dbDS
+    gen -.->|"prompts"| dbDS
+    chat -.->|"persist"| dbChat
+    hkSql -.->|"audit / delete"| dbChat
+    hkSql -.->|"trim logs / cache"| dbLogs
+    learn --> dbLogs
+    ttsSvc --> dbLogs
+    upStore --> dbUp
+    upStore --> dbDS
 ```
 
 | Responsibility | Python module |

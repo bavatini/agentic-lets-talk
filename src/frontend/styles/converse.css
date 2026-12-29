@@ -1214,11 +1214,57 @@ body[data-theme="dark"] .st-key-knowledge_upload_drawer [data-testid="stExpander
     width: 100%;
 }
 
+.st-key-upload_review_select_bar {
+    display: flex !important;
+    flex-direction: row !important;
+    justify-content: flex-start !important;
+    align-items: center !important;
+    width: 100% !important;
+    padding: 2px 0 0 !important;
+    margin: 2px 0 2px !important;
+}
+
+.st-key-upload_review_select_bar > [data-testid="stElementContainer"],
+.st-key-upload_review_select_bar [data-testid="stCheckbox"] {
+    width: auto !important;
+    margin: 0 !important;
+}
+
 .st-key-upload_review_queue [class*="st-key-upload_review_card_"] {
-    padding: 12px 14px 4px;
-    border: 1px solid var(--line);
-    border-radius: 12px;
-    background: var(--canvas);
+    display: flex !important;
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    align-items: flex-start !important;
+    gap: 10px !important;
+    padding: 0 !important;
+    border: 0 !important;
+    border-radius: 0 !important;
+    background: transparent !important;
+    transition: opacity 150ms ease;
+}
+
+.st-key-upload_review_queue [class*="st-key-upload_review_card_"]:has(> [class*="st-key-select_import_"] input[type="checkbox"]:not(:checked)) {
+    opacity: 0.72;
+}
+
+.st-key-upload_review_queue [class*="st-key-upload_review_card_"] > [class*="st-key-select_import_"] {
+    flex: 0 0 auto !important;
+    width: auto !important;
+    min-width: 24px !important;
+    margin: 0 !important;
+    padding-top: 10px !important;
+}
+
+.st-key-upload_review_queue [class*="st-key-upload_review_card_"] > [class*="st-key-select_import_"] [data-testid="stCheckbox"] {
+    margin: 0 !important;
+}
+
+.st-key-upload_review_queue [class*="st-key-upload_review_card_"] > [class*="st-key-extracted_record_"],
+.st-key-upload_review_queue [class*="st-key-upload_review_card_"] > [data-testid="stLayoutWrapper"] {
+    flex: 1 1 0% !important;
+    min-width: 0 !important;
+    width: auto !important;
+    margin: 0 !important;
 }
 
 .st-key-knowledge_upload_drawer [data-testid="stExpander"]:has([class*="st-key-extracted_edit_toolbar_"]) > details {
@@ -3654,8 +3700,8 @@ body[data-theme="dark"] .st-key-dataset_review_reason textarea {
 }
 
 body[data-theme="dark"] .st-key-upload_review_queue [class*="st-key-upload_review_card_"] {
-    border-color: var(--dark-border);
-    background: var(--surface-raised);
+    border: 0 !important;
+    background: transparent !important;
 }
 
 body[data-theme="dark"] .st-key-upload_review_queue [class*="st-key-upload_review_card_"] [class*="st-key-upload_review_actions"] {

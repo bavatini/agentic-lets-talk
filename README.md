@@ -559,27 +559,3 @@ The file is created when the application starts and is excluded from Git.
 | Slow first startup | Normal — embedding ~30 docs takes ~30 seconds once |
 
 ---
-
-## Teaching Notebooks - using for demonstration and researching functions
-
-\- Demonstrations
-\- Data exploration
-\- Evaluation reports
-\- Experiments and debugging
-\- Human-review workflows
-
-The notebooks/ folder contains 9 step-by-step notebooks that walk through building this system from scratch, one concept at a time. Open them in Jupyter Lab or upload to Google Colab for cloud computing
-
-**Jupyter Lab**
-Install lib and use directly
-
-```bash
-    pip install jupyterlab
-    jupyter lab
-
-```
-
-**Or upload them to Google Colab**
-URL: <https://colab.research.google.com/>
-
----

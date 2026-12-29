@@ -120,7 +120,12 @@ def _submit_review(import_id: str, decision: str, reviewer: str) -> None:
         st.session_state.pop(f"extracted_record_{import_id}", None)
         st.session_state.pop(_edit_state_key(import_id), None)
         st.session_state.pop(_expander_open_key(import_id), None)
+        st.session_state.pop(_select_import_key(import_id), None)
         st.session_state.pop("dataset_review_reason", None)
+        if len(remaining) <= 1:
+            st.session_state.pop("select_all_pending_imports", None)
+            for rem in remaining:
+                st.session_state.pop(_select_import_key(rem["id"]), None)
         if decision == "reject":
             _remove_rejected_upload_results(reviewed_items)
         if not remaining:
@@ -158,6 +163,8 @@ def _submit_review(import_id: str, decision: str, reviewer: str) -> None:
 def _submit_batch_review(
     import_ids: list[str], decision: str, reviewer: str
 ) -> None:
+    if not import_ids:
+        return
     review_reason = st.session_state.get("dataset_review_reason", "")
     try:
         response = requests.post(
@@ -207,7 +214,12 @@ def _submit_batch_review(
         st.session_state.pop(f"extracted_record_{import_id}", None)
         st.session_state.pop(_edit_state_key(import_id), None)
         st.session_state.pop(_expander_open_key(import_id), None)
+        st.session_state.pop(_select_import_key(import_id), None)
     st.session_state.pop("dataset_review_reason", None)
+    if len(remaining) <= 1:
+        st.session_state.pop("select_all_pending_imports", None)
+        for rem in remaining:
+            st.session_state.pop(_select_import_key(rem["id"]), None)
     if decision == "reject" and succeeded_ids:
         _remove_rejected_upload_results(reviewed_items)
     if not remaining:
@@ -497,6 +509,16 @@ def _edit_state_key(import_id: str) -> str:
 
 def _expander_open_key(import_id: str) -> str:
     return f"extracted_record_open_{import_id}"
+
+
+def _select_import_key(import_id: str) -> str:
+    return f"select_import_{import_id}"
+
+
+def _toggle_select_all_imports(import_ids: list[str]) -> None:
+    checked = bool(st.session_state.get("select_all_pending_imports", True))
+    for item_id in import_ids:
+        st.session_state[_select_import_key(item_id)] = checked
 
 
 def _normalize_extracted_dict(
@@ -971,9 +993,18 @@ def _render_review_queue(review_slot) -> None:
         return
 
     import_ids = [item["id"] for item in ordered_imports]
-    any_editing = any(
-        (st.session_state.get(_edit_state_key(item["id"])) or {}).get("editing")
-        for item in ordered_imports
+    for item_id in import_ids:
+        st.session_state.setdefault(_select_import_key(item_id), True)
+    selected_ids = [
+        item_id
+        for item_id in import_ids
+        if bool(st.session_state.get(_select_import_key(item_id), True))
+    ]
+    all_selected = len(selected_ids) == len(import_ids)
+    st.session_state["select_all_pending_imports"] = all_selected
+    selected_editing = any(
+        (st.session_state.get(_edit_state_key(item_id)) or {}).get("editing")
+        for item_id in selected_ids
     )
     with review_slot.container(key="upload_review_queue"):
         st.caption(
@@ -993,22 +1024,30 @@ def _render_review_queue(review_slot) -> None:
             key="dataset_review_reason",
             height=70,
         )
+        with st.container(key="upload_review_select_bar"):
+            st.checkbox(
+                f"Select all ({len(selected_ids)}/{len(ordered_imports)} selected)",
+                key="select_all_pending_imports",
+                on_change=_toggle_select_all_imports,
+                args=(import_ids,),
+            )
         with st.container(key="upload_review_actions_batch"):
             st.button(
-                f"Approve all ({len(ordered_imports)})",
+                f"Approve ({len(selected_ids)})",
                 type="primary",
-                disabled=any_editing,
+                disabled=(not selected_ids or selected_editing),
                 use_container_width=True,
                 key="approve_all_imports",
                 on_click=_submit_batch_review,
-                args=(import_ids, "approve", reviewer),
+                args=(selected_ids, "approve", reviewer),
             )
             st.button(
-                f"Reject all ({len(ordered_imports)})",
+                f"Reject ({len(selected_ids)})",
+                disabled=not selected_ids,
                 use_container_width=True,
                 key="reject_all_imports",
                 on_click=_submit_batch_review,
-                args=(import_ids, "reject", reviewer),
+                args=(selected_ids, "reject", reviewer),
             )
         for item in ordered_imports:
             item_editing = bool(
@@ -1028,6 +1067,11 @@ def _render_review_queue(review_slot) -> None:
                     if item.get("current")
                     else f"Extracted record — {label}"
                 )
+                st.checkbox(
+                    f"Select {label}",
+                    key=_select_import_key(item["id"]),
+                    label_visibility="collapsed",
+                )
                 with st.expander(
                     item_label,
                     expanded=item_editing
@@ -1037,23 +1081,6 @@ def _render_review_queue(review_slot) -> None:
                     key=f"extracted_record_{item['id']}",
                 ):
                     _render_extracted_record_details(item, reviewer)
-                with st.container(key=f"upload_review_actions_{item['id']}"):
-                    st.button(
-                        "Approve",
-                        type="primary",
-                        disabled=item_editing,
-                        use_container_width=True,
-                        key=f"approve_import_{item['id']}",
-                        on_click=_submit_review,
-                        args=(item["id"], "approve", reviewer),
-                    )
-                    st.button(
-                        "Reject",
-                        use_container_width=True,
-                        key=f"reject_import_{item['id']}",
-                        on_click=_submit_review,
-                        args=(item["id"], "reject", reviewer),
-                    )
 
 
 def render_upload_popup() -> None:

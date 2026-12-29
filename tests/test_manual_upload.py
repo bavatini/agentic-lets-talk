@@ -1157,7 +1157,27 @@ class UploadReviewQueueTests(unittest.TestCase):
         ):
             app.run()
 
-        ok_response = SimpleNamespace(ok=True, json=lambda: {})
+        with patch(
+            "src.frontend.components.upload._load_existing_categories",
+            return_value=["hr"],
+        ):
+            app.checkbox(key="select_import_imp-1").uncheck().run()
+
+        self.assertEqual(
+            next(btn for btn in app.button if btn.key == "reject_all_imports").label,
+            "Reject (1)",
+        )
+        ok_response = SimpleNamespace(
+            ok=True,
+            json=lambda: {
+                "decision": "reject",
+                "total": 1,
+                "succeeded": 1,
+                "failed": 0,
+                "results": [{"import_id": "imp-2", "ok": True}],
+                "warning": None,
+            },
+        )
         with patch(
             "src.frontend.components.upload._load_existing_categories",
             return_value=["hr"],
@@ -1165,10 +1185,21 @@ class UploadReviewQueueTests(unittest.TestCase):
             "src.frontend.components.upload.requests.post", return_value=ok_response
         ) as post:
             next(
-                btn for btn in app.button if btn.key == "reject_import_imp-2"
+                btn for btn in app.button if btn.key == "reject_all_imports"
             ).click().run()
 
         post.assert_called_once()
+        self.assertTrue(
+            post.call_args.args[0].endswith("/datasets/imports/review-batch")
+        )
+        self.assertEqual(
+            post.call_args.kwargs["json"]["import_ids"],
+            ["imp-2"],
+        )
+        self.assertEqual(
+            post.call_args.kwargs["json"]["decision"],
+            "reject",
+        )
         self.assertEqual(
             [item["id"] for item in app.session_state["pending_dataset_imports"]],
             ["imp-1"],
@@ -1179,7 +1210,7 @@ class UploadReviewQueueTests(unittest.TestCase):
         )
         self.assertTrue(
             any(
-                "Record rejected and uploaded file removed." in msg.value
+                "Rejected 1 record(s) and removed uploaded file(s)." in msg.value
                 for msg in app.success
             )
         )
@@ -1210,14 +1241,55 @@ class UploadReviewQueueTests(unittest.TestCase):
                 "Extracted record — older.pdf",
             ],
         )
+        self.assertEqual(
+            [
+                btn.key
+                for btn in app.button
+                if btn.key
+                and (
+                    btn.key.startswith("approve_import_")
+                    or btn.key.startswith("reject_import_")
+                )
+            ],
+            [],
+        )
+        self.assertTrue(app.checkbox(key="select_all_pending_imports").value)
+        self.assertTrue(app.checkbox(key="select_import_imp-2").value)
+        self.assertTrue(app.checkbox(key="select_import_imp-1").value)
         self.assertTrue(
-            any(btn.label == "Approve all (2)" for btn in app.button)
+            any(btn.label == "Approve (2)" for btn in app.button)
         )
         self.assertTrue(
-            any(btn.label == "Reject all (2)" for btn in app.button)
+            any(btn.label == "Reject (2)" for btn in app.button)
         )
 
-        ok_response = SimpleNamespace(ok=True, json=lambda: {})
+        with patch(
+            "src.frontend.components.upload._load_existing_categories",
+            return_value=["hr"],
+        ):
+            app.checkbox(key="select_import_imp-1").uncheck().run()
+
+        self.assertFalse(app.checkbox(key="select_all_pending_imports").value)
+        self.assertEqual(
+            next(btn for btn in app.button if btn.key == "approve_all_imports").label,
+            "Approve (1)",
+        )
+        self.assertEqual(
+            next(btn for btn in app.button if btn.key == "reject_all_imports").label,
+            "Reject (1)",
+        )
+
+        ok_response = SimpleNamespace(
+            ok=True,
+            json=lambda: {
+                "decision": "approve",
+                "total": 1,
+                "succeeded": 1,
+                "failed": 0,
+                "results": [{"import_id": "imp-2", "ok": True}],
+                "warning": None,
+            },
+        )
         with patch(
             "src.frontend.components.upload._load_existing_categories",
             return_value=["hr"],
@@ -1225,10 +1297,14 @@ class UploadReviewQueueTests(unittest.TestCase):
             "src.frontend.components.upload.requests.post", return_value=ok_response
         ) as post:
             next(
-                btn for btn in app.button if btn.key == "approve_import_imp-2"
+                btn for btn in app.button if btn.key == "approve_all_imports"
             ).click().run()
 
         post.assert_called_once()
+        self.assertEqual(
+            post.call_args.kwargs["json"]["import_ids"],
+            ["imp-2"],
+        )
         self.assertEqual(
             [item["id"] for item in app.session_state["pending_dataset_imports"]],
             ["imp-1"],
@@ -1236,6 +1312,75 @@ class UploadReviewQueueTests(unittest.TestCase):
         self.assertEqual(len(app.expander), 1)
         self.assertEqual(app.expander[0].label, "Extracted record")
         self.assertEqual(len(app.session_state["chat_upload_results"]), 2)
+
+    def test_multi_pending_imports_select_all_toggle_and_edit_disable(self):
+        from streamlit.testing.v1 import AppTest
+
+        imports = [
+            {**self._sample_imports()[0], "filename": "older.pdf"},
+            {**self._sample_imports()[1], "filename": "latest.pdf"},
+        ]
+        app = AppTest.from_function(self._run_review_app)
+        app.session_state["pending_dataset_imports"] = imports
+        with patch(
+            "src.frontend.components.upload._load_existing_categories",
+            return_value=["hr"],
+        ):
+            app.run()
+
+        # Unchecking Select all unchecks every item and disables both global buttons
+        with patch(
+            "src.frontend.components.upload._load_existing_categories",
+            return_value=["hr"],
+        ):
+            app.checkbox(key="select_all_pending_imports").uncheck().run()
+
+        self.assertFalse(app.checkbox(key="select_import_imp-2").value)
+        self.assertFalse(app.checkbox(key="select_import_imp-1").value)
+        approve_btn = next(btn for btn in app.button if btn.key == "approve_all_imports")
+        reject_btn = next(btn for btn in app.button if btn.key == "reject_all_imports")
+        self.assertEqual(approve_btn.label, "Approve (0)")
+        self.assertEqual(reject_btn.label, "Reject (0)")
+        self.assertTrue(approve_btn.disabled)
+        self.assertTrue(reject_btn.disabled)
+
+        # Re-checking Select all re-enables both buttons for all items
+        with patch(
+            "src.frontend.components.upload._load_existing_categories",
+            return_value=["hr"],
+        ):
+            app.checkbox(key="select_all_pending_imports").check().run()
+
+        self.assertTrue(app.checkbox(key="select_import_imp-2").value)
+        self.assertTrue(app.checkbox(key="select_import_imp-1").value)
+        approve_btn = next(btn for btn in app.button if btn.key == "approve_all_imports")
+        reject_btn = next(btn for btn in app.button if btn.key == "reject_all_imports")
+        self.assertEqual(approve_btn.label, "Approve (2)")
+        self.assertEqual(reject_btn.label, "Reject (2)")
+        self.assertFalse(approve_btn.disabled)
+        self.assertFalse(reject_btn.disabled)
+
+        # Editing a selected item disables Approve until that item is unchecked
+        with patch(
+            "src.frontend.components.upload._load_existing_categories",
+            return_value=["hr"],
+        ):
+            next(
+                btn for btn in app.button if btn.key == "edit_extracted_imp-2"
+            ).click().run()
+
+        self.assertTrue(
+            next(btn for btn in app.button if btn.key == "approve_all_imports").disabled
+        )
+        with patch(
+            "src.frontend.components.upload._load_existing_categories",
+            return_value=["hr"],
+        ):
+            app.checkbox(key="select_import_imp-2").uncheck().run()
+
+        approve_btn = next(btn for btn in app.button if btn.key == "approve_all_imports")
+        self.assertEqual(approve_btn.label, "Approve (1)")
+        self.assertFalse(approve_btn.disabled)
 
     def test_multi_pending_imports_batch_approve_and_reject(self):
         from streamlit.testing.v1 import AppTest

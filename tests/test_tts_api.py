@@ -61,6 +61,31 @@ class TTSAPITests(unittest.TestCase):
         self.assertEqual(response.content, b"firstsecond")
         provider.stream.assert_called_once_with("Hello world", "vi-VN-HoaiMyNeural", 1.25)
 
+    def test_tts_endpoint_cleans_multi_bullet_markdown(self):
+        async def audio(*args):
+            yield b"audio"
+
+        markdown = (
+            "* **Tài chính:**\n"
+            "  * Doanh thu tăng 15%;\n"
+            "  * Lợi nhuận tăng 10%;\n"
+            "- **Vận hành:**\n"
+            "  • Mở rộng 2 kho hàng\n"
+            "  • Giảm thời gian giao hàng"
+        )
+        provider = Mock()
+        provider.media_type.return_value = "audio/mpeg"
+        provider.stream.side_effect = audio
+        with patch("src.api.conn.get_tts_provider", return_value=provider):
+            response = self.client.post("/tts", json={"text": markdown})
+
+        self.assertEqual(response.status_code, 200)
+        provider.stream.assert_called_once_with(
+            "Tài chính: Doanh thu tăng 15%. Lợi nhuận tăng 10%. Vận hành: Mở rộng 2 kho hàng. Giảm thời gian giao hàng",
+            "vi-VN-HoaiMyNeural",
+            0.9,
+        )
+
     def test_rejects_empty_text_and_invalid_speed(self):
         for payload in (
             {"text": "  "},
@@ -352,6 +377,67 @@ class ChatTTSHelperTests(unittest.TestCase):
         single_reply = "You're welcome! Let me know if you need anything else."
         self.assertEqual(prepare_tts_text(single_reply), single_reply)
 
+    def test_prepare_tts_text_handles_nested_and_multiformat_bullets(self):
+        from src.frontend.components.converse import prepare_tts_text
+
+        nested_star = (
+            "* Features\n"
+            "  * Search\n"
+            "  * Voice\n"
+            "- Pricing\n"
+            "+ Support"
+        )
+        self.assertEqual(
+            prepare_tts_text(nested_star),
+            "Features. Search. Voice. Pricing. Support",
+        )
+
+        vi_semicolon = (
+            "Hoạt động kinh doanh chính của Công ty là:\n"
+            "- Kinh doanh bất động sản;\n"
+            "- Nhà hàng và dịch vụ ăn uống;\n"
+            "- Bán buôn thực phẩm"
+        )
+        self.assertEqual(
+            prepare_tts_text(vi_semicolon),
+            "Kinh doanh bất động sản. Nhà hàng và dịch vụ ăn uống. Bán buôn thực phẩm",
+        )
+
+        unicode_and_dot = (
+            "• First point\n"
+            "◦ Sub point\n"
+            "▪ Third point\n"
+            ". Dot bullet\n"
+            "1. Numbered one\n"
+            "2) Numbered two\n"
+            "a. Choice A\n"
+            "b. Choice B"
+        )
+        self.assertEqual(
+            prepare_tts_text(unicode_and_dot),
+            "First point. Sub point. Third point. Dot bullet. Numbered one. Numbered two. a. Choice A. b. Choice B",
+        )
+
+        inline_bullets = "Danh sách: • Mục một • Mục hai • Mục ba"
+        self.assertEqual(
+            prepare_tts_text(inline_bullets),
+            "Danh sách: Mục một. Mục hai. Mục ba",
+        )
+
+        table_md = (
+            "Ban điều hành\n\n"
+            "| Họ tên | Chức vụ |\n"
+            "| --- | --- |\n"
+            "| Ông A | Chủ tịch |\n"
+            "| Bà B | Tổng Giám đốc |"
+        )
+        spoken_table = prepare_tts_text(table_md)
+        self.assertNotIn("---", spoken_table)
+        self.assertEqual(
+            spoken_table,
+            "Ban điều hành. Họ tên, Chức vụ. Ông A, Chủ tịch. Bà B, Tổng Giám đốc",
+        )
+
     def test_build_answer_footer_html_is_single_line_and_escaped(self):
         from src.frontend.components.converse import build_answer_footer_html
 
@@ -483,6 +569,152 @@ class LanguageAbilityEdgeCaseTests(unittest.TestCase):
         ):
             with self.subTest(prompt=prompt):
                 self.assertIsNone(short_circuit_question(prompt))
+
+
+class EdgeTTSProviderTests(unittest.IsolatedAsyncioTestCase):
+    async def test_prefers_ipv4_connector_and_closes_it(self):
+        import socket
+        from unittest.mock import AsyncMock
+        from src.api.tts_service import EdgeTTSProvider
+
+        created = []
+
+        def fake_connector(family):
+            conn = Mock()
+            conn.family = family
+            conn.close = AsyncMock()
+            created.append(conn)
+            return conn
+
+        async def fake_stream():
+            yield {"type": "audio", "data": b"mp3-bytes"}
+
+        mock_comm = Mock()
+        mock_comm.stream.side_effect = fake_stream
+        provider = EdgeTTSProvider(retry_delay=0)
+
+        with patch.object(provider, "_create_connector", side_effect=fake_connector), patch(
+            "src.api.tts_service.edge_tts.Communicate", return_value=mock_comm
+        ) as comm_cls:
+            chunks = [chunk async for chunk in provider.stream("Xin chào", "", 0.9)]
+
+        self.assertEqual(chunks, [b"mp3-bytes"])
+        self.assertEqual([c.family for c in created], [socket.AF_INET])
+        comm_cls.assert_called_once()
+        self.assertIs(comm_cls.call_args.kwargs["connector"], created[0])
+        self.assertEqual(comm_cls.call_args.kwargs["voice"], "vi-VN-HoaiMyNeural")
+        created[0].close.assert_awaited_once()
+
+    async def test_retries_transient_errors_and_falls_back_to_unspec(self):
+        import socket
+        from unittest.mock import AsyncMock
+        from aiohttp import ClientConnectorError
+        from edge_tts.exceptions import ConnectionClosedBeforeAudio
+        from src.api.tts_service import EdgeTTSProvider
+
+        created = []
+
+        def fake_connector(family):
+            conn = Mock()
+            conn.family = family
+            conn.close = AsyncMock()
+            created.append(conn)
+            return conn
+
+        conn_key = Mock(host="speech.platform.bing.com", port=443, is_ssl=True, ssl=None)
+        conn_err = ClientConnectorError(conn_key, ConnectionResetError(64, "reset"))
+        closed_err = ConnectionClosedBeforeAudio("closed", close_code=1006, received=())
+
+        call_count = 0
+
+        def fake_communicate(**kwargs):
+            nonlocal call_count
+            call_count += 1
+            attempt = call_count
+            comm = Mock()
+
+            async def _gen():
+                if attempt == 1:
+                    raise conn_err
+                if attempt == 2:
+                    raise closed_err
+                yield {"type": "audio", "data": b"recovered"}
+
+            comm.stream.side_effect = _gen
+            return comm
+
+        provider = EdgeTTSProvider(retry_delay=0)
+        with patch.dict(os.environ, {"TTS_IP_FAMILY": "ipv4"}), patch.object(
+            provider, "_create_connector", side_effect=fake_connector
+        ), patch(
+            "src.api.tts_service.edge_tts.Communicate", side_effect=fake_communicate
+        ):
+            chunks = [chunk async for chunk in provider.stream("Xin chào", "", 0.9)]
+
+        self.assertEqual(chunks, [b"recovered"])
+        self.assertEqual(
+            [c.family for c in created],
+            [socket.AF_INET, socket.AF_INET, socket.AF_UNSPEC],
+        )
+        for conn in created:
+            conn.close.assert_awaited_once()
+
+    async def test_does_not_retry_after_audio_already_yielded(self):
+        from unittest.mock import AsyncMock
+        from src.api.tts_service import EdgeTTSProvider
+
+        created = []
+
+        def fake_connector(family):
+            conn = Mock()
+            conn.family = family
+            conn.close = AsyncMock()
+            created.append(conn)
+            return conn
+
+        async def partial_stream():
+            yield {"type": "audio", "data": b"part1"}
+            raise ConnectionResetError("socket dropped")
+
+        mock_comm = Mock()
+        mock_comm.stream.side_effect = partial_stream
+        provider = EdgeTTSProvider(retry_delay=0)
+
+        with patch.object(provider, "_create_connector", side_effect=fake_connector), patch(
+            "src.api.tts_service.edge_tts.Communicate", return_value=mock_comm
+        ) as comm_cls:
+            received = []
+            with self.assertRaises(ConnectionResetError):
+                async for chunk in provider.stream("Hello", "", 0.9):
+                    received.append(chunk)
+
+        self.assertEqual(received, [b"part1"])
+        comm_cls.assert_called_once()
+        created[0].close.assert_awaited_once()
+
+    async def test_does_not_retry_value_error(self):
+        from unittest.mock import AsyncMock
+        from src.api.tts_service import EdgeTTSProvider
+
+        created = []
+
+        def fake_connector(family):
+            conn = Mock()
+            conn.family = family
+            conn.close = AsyncMock()
+            created.append(conn)
+            return conn
+
+        provider = EdgeTTSProvider(retry_delay=0)
+        with patch.object(provider, "_create_connector", side_effect=fake_connector), patch(
+            "src.api.tts_service.edge_tts.Communicate", side_effect=ValueError("bad voice")
+        ) as comm_cls:
+            with self.assertRaises(ValueError):
+                async for _ in provider.stream("Hello", "bad", 0.9):
+                    pass
+
+        comm_cls.assert_called_once()
+        created[0].close.assert_awaited_once()
 
 
 if __name__ == "__main__":

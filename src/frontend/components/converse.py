@@ -11,7 +11,10 @@ import requests
 import streamlit as st
 
 from src.core.settings import SUGGESTIONS_FILE
-from src.core.text_utils import fold_vietnamese as _fold_vietnamese
+from src.core.text_utils import (
+    fold_vietnamese as _fold_vietnamese,
+    normalize_markdown_for_speech,
+)
 from src.frontend.components.specialist import (
     DEFAULT_SPECIALIST_ID,
     DEFAULT_SPECIALIST_NAME,
@@ -220,7 +223,7 @@ def format_answer(answer: str, source_links: dict | None = None) -> str:
 
 
 _LIST_OR_BLOCK_PREFIX = re.compile(
-    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+|#{1,6}\s+|```|>)"
+    r"^\s*(?:[-*+•·∙◦▪▫‣●○■□–—]\s+|\.\s+(?=\S)|\d+[.)]\s+|[a-zA-Z][.)]\s+|#{1,6}\s+|```|>)"
 )
 _LEADING_TRANSITION_PATTERN = re.compile(
     r"^(?:(?:sure|certainly|of course|absolutely|yes|here(?:'s| is| are)|"
@@ -291,41 +294,7 @@ def prepare_tts_text(text: str, max_length: int = 5000) -> str:
     main_text = _extract_main_speech_content(text)
     if not main_text:
         return ""
-    cleaned = re.sub(r"```[\s\S]*?```", " Code block omitted. ", main_text)
-    cleaned = re.sub(r"\[([^\]]+)\]\([^)]+\)", r"\1", cleaned)
-    cleaned = cleaned.replace(r"\$", "$")
-    cleaned = re.sub(r"[#*`_~>|]", "", cleaned)
-
-    segments: list[str] = []
-    for block in re.split(r"\n\s*\n", cleaned):
-        current: list[str] = []
-        for raw_line in block.splitlines():
-            line = raw_line.strip()
-            if not line:
-                continue
-            bullet_match = re.match(r"^(?:[-*+•]\s+|\d+[.)]\s+)(.*)$", line)
-            if bullet_match:
-                if current:
-                    segments.append(" ".join(current))
-                    current = []
-                item_text = bullet_match.group(1).strip()
-                if item_text:
-                    current.append(item_text)
-            else:
-                current.append(line)
-        if current:
-            segments.append(" ".join(current))
-
-    normalized_segments: list[str] = []
-    for index, seg in enumerate(segments):
-        seg = re.sub(r"\s+", " ", seg).strip()
-        if not seg:
-            continue
-        if index < len(segments) - 1 and seg[-1] not in ".!?:;,":
-            seg = f"{seg}."
-        normalized_segments.append(seg)
-
-    speech = re.sub(r"\s+", " ", " ".join(normalized_segments)).strip()
+    speech = normalize_markdown_for_speech(main_text)
     if len(speech) <= max_length:
         return speech
     clipped = speech[:max_length]

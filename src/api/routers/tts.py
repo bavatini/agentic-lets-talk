@@ -58,7 +58,7 @@ async def text_to_speech(req: TTSRequest):
         raise HTTPException(status_code=503, detail="The configured TTS backend is not available.") from exc
     except ValueError as exc:
         raise HTTPException(status_code=422, detail="Invalid TTS voice or settings.") from exc
-    except (ClientError, EdgeTTSException, asyncio.TimeoutError) as exc:
+    except (ClientError, EdgeTTSException, asyncio.TimeoutError, OSError) as exc:
         conn.issue_logger.error("TTS service failed: %s", type(exc).__name__)
         raise HTTPException(status_code=502, detail="The TTS service is unavailable.") from exc
 
@@ -81,7 +81,7 @@ async def text_to_speech(req: TTSRequest):
                         buffer.clear()
                 yield chunk
             completed = True
-        except (ClientError, EdgeTTSException, asyncio.TimeoutError) as exc:
+        except (ClientError, EdgeTTSException, asyncio.TimeoutError, OSError) as exc:
             conn.issue_logger.error("TTS audio stream failed: %s", type(exc).__name__)
             raise
         finally:

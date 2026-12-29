@@ -1,1 +1,1 @@
-"""RAG cluster: chunking, indexing, hybrid retrieval, generation, pipeline, feedback, observability, and evaluation."""
+"""RAG layer: chunking, indexing, hybrid retrieval, generation, pipeline, feedback, observability, and evaluation."""

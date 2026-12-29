@@ -31,19 +31,19 @@ lets-talk/
 │   └── tts_cache/                      <- Auto-created bounded TTS audio cache
 ├── notebooks/                          <- Optional exploration and learning notebooks
 ├── src/
-│   ├── core/                           <- Cluster 1: Settings, logging, LLM/ML clients, gateway, text/table utils
+│   ├── core/                           <- **Settings, logging, LLM/ML clients, gateway, text/table utils**
 │   │   ├── settings.py                 <- Configuration, ports, bind host, CORS origins, data paths
 │   │   ├── issue_logging.py            <- Shared privacy-safe runtime logging
 │   │   ├── llm.py                      <- OpenAI-compatible LLM client factory
 │   │   ├── semantic.py                 <- Local embedding & reranker model factories
 │   │   ├── gateway.py                  <- AIGateway & resilient parse_json_object()
 │   │   └── text_utils.py               <- Shared VN diacritic folding & GFM table helpers
-│   ├── guardrails/                     <- Cluster 2: Policy guard, edge cases & judge-gated learning
+│   ├── guardrails/                     <- **Policy guard, edge cases & judge-gated learning**
 │   │   ├── input_guard.py              <- Deterministic pre-LLM moderation
 │   │   ├── edge_cases.py               <- EN/VI conversational fast paths & language ability
 │   │   ├── policy_learning.py          <- Judge-gated policy proposals (hashed, >= 0.95)
 │   │   └── edge_learning.py            <- Learn-it parser & judge-gated edge proposals (>= 0.90)
-│   ├── rag/                            <- Cluster 3: Knowledge & Hybrid RAG engine
+│   ├── rag/                            <- **Knowledge & Hybrid RAG engine**
 │   │   ├── documents.py                <- Section-aware cleaning, chunking & checksum
 │   │   ├── indexer.py                  <- Persistent ChromaDB + BM25 index (category-scoped IDs)
 │   │   ├── retriever.py                <- Hybrid BM25 + semantic RRF & reranking (empty-safe)
@@ -53,24 +53,24 @@ lets-talk/
 │   │   ├── feedback.py                 <- Review queue & approved correction export
 │   │   ├── observability.py            <- Structured query telemetry
 │   │   └── evaluation.py               <- Executable golden-set evaluation
-│   ├── documents/                      <- Cluster 4: Ingestion, OCR, search, reader & SQL tool
+│   ├── documents/                      <- **Ingestion, OCR, search, reader & SQL tool**
 │   │   ├── ocr.py                      <- Vision OCR, 5-page PDF chunking & GFM normalizer
 │   │   ├── store.py                    <- HITL SQLite staging, diffs, approval & cleanup
 │   │   ├── search.py                   <- EN/VI open-file parser & tiered accent-folded search
 │   │   ├── reader.py                   <- LLM-bypass large-doc reader & table-aware pagination
 │   │   ├── prompt_learner.py           <- Category-learned OCR prompt synthesis
 │   │   └── sql_tool.py                 <- Allowlisted aggregate COUNT(*) SQL tool
-│   ├── housekeeper/                    <- Cluster 5: Operations & safe retention
+│   ├── housekeeper/                    <- **Operations & safe retention**
 │   │   ├── parser.py                   <- EN/VI housekeeper command parser & scopes
 │   │   ├── formatters.py               <- Localized Markdown report/preview formatters
 │   │   └── service.py                  <- Two-step retention executor & non-destructive VACUUM
-│   ├── agent/                          <- Backward-compatible module aliases to the clusters above
-│   ├── api/                            <- Cluster 6a: FastAPI gateway, routers, chat DB & TTS
+│   ├── agent/                          <- Backward-compatible module aliases to the layers above
+│   ├── api/                            <- **FastAPI gateway, routers, chat DB & TTS**
 │   │   ├── conn.py                     <- App composition, lifespan, tight CORS & middleware
 │   │   ├── routers/                    <- Domain APIRouters (query, datasets, housekeeper, tts)
 │   │   ├── chat_history.py             <- SQLite chat persistence (ON DELETE CASCADE)
 │   │   └── tts_service.py              <- Edge TTS provider & bounded LRU disk cache
-│   └── frontend/                       <- Cluster 6b: Starlette-wrapped Streamlit UI
+│   └── frontend/                       <- **Starlette-wrapped Streamlit UI**
 │       ├── assets/                     <- Logos, wordmarks, favicons, and icons
 │       ├── styles/
 │       │   └── converse.css            <- Light/dark theme and responsive styles
@@ -315,28 +315,28 @@ Let's Talk includes built-in Text-to-Speech (TTS) powered by
   handled by the `language_ability` fast path in
   `data/dataset/system/edge_cases.json` and cite `text_to_speech`.
 
-### Technical Architecture Overview (6 Functional Clusters)
+### Technical Architecture Overview (6 Functional Layers)
 
 ```mermaid
 flowchart TB
-    subgraph C6["Cluster 6 — Delivery Layer (src/api/, src/frontend/)"]
+    subgraph L6["Layer 6 — Delivery (src/api/, src/frontend/)"]
         ui["Streamlit ASGI Shell + Single bridge.py + Workspace & Upload Drawer"]
         routers["FastAPI conn.py (lifespan + tight CORS) + Routers (query, datasets, housekeeper, tts)"]
         tts["tts_service.py & chat_history.py"]
     end
-    subgraph C2["Cluster 2 — Guardrails & Fast Paths (src/guardrails/)"]
+    subgraph L2["Layer 2 — Guardrails & Fast Paths (src/guardrails/)"]
         guard["input_guard · edge_cases (EN & VI) · policy_learning · edge_learning"]
     end
-    subgraph C3["Cluster 3 — Knowledge & Hybrid RAG (src/rag/)"]
+    subgraph L3["Layer 3 — Knowledge & Hybrid RAG (src/rag/)"]
         rag["documents · indexer (scoped IDs) · retriever (empty-safe) · generation · pipeline · engine · feedback · eval"]
     end
-    subgraph C4["Cluster 4 — Documents & Large-Doc Reader (src/documents/)"]
+    subgraph L4["Layer 4 — Documents & Large-Doc Reader (src/documents/)"]
         docs["ocr · store · search · reader · prompt_learner · sql_tool"]
     end
-    subgraph C5["Cluster 5 — Operations & Retention (src/housekeeper/)"]
+    subgraph L5["Layer 5 — Operations & Retention (src/housekeeper/)"]
         hk["parser · formatters · service"]
     end
-    subgraph C1["Cluster 1 — Core Platform & Shared Utils (src/core/)"]
+    subgraph L1["Layer 1 — Core Platform & Shared Utils (src/core/)"]
         core["settings · issue_logging · llm · semantic · gateway · text_utils"]
     end
 

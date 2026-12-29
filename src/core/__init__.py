@@ -1,1 +1,1 @@
-"""Core platform cluster: settings, logging, model clients, gateway, and shared text utilities."""
+"""Core platform layer: settings, logging, model clients, gateway, and shared text utilities."""

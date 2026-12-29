@@ -29,7 +29,6 @@ lets-talk/
 │   │   └── cooking/                    <- Category-learned OCR prompts
 │   ├── index_store/                    <- Auto-created persistent vector index
 │   └── tts_cache/                      <- Auto-created bounded TTS audio cache
-├── notebooks/                          <- Optional exploration and learning notebooks
 ├── src/
 │   ├── core/                           <- **Settings, logging, LLM/ML clients, gateway, text/table utils**
 │   │   ├── settings.py                 <- Configuration, ports, bind host, CORS origins, data paths

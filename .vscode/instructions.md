@@ -4,10 +4,7 @@ Use these instructions for every future development task in this repository.
 
 ## Mission
 
-Deliver complete, maintainable changes to the Let's Talk agentic communication
-platform. Preserve grounded RAG behavior, FastAPI/Streamlit compatibility,
-local data safety, and the existing user experience. Prefer root-cause fixes
-over temporary workarounds.
+Deliver complete, maintainable changes to the Let's Talk agentic assistant platform. Preserve grounded Hybrid RAG (BM25 + semantic vector search) behavior, FastAPI/Streamlit compatibility, local data safety, and the existing user experience. Prefer root-cause fixes over temporary workarounds.
 
 ## Work as a single development lifecycle
 

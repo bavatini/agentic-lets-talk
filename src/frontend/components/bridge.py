@@ -92,6 +92,7 @@ def build_bridge_js(
         dark_mode: '☾',
         light_mode: '☀',
         attach_file: '+',
+        upload: '↑',
         comment: '+',
         search: '⌕',
         check: '✓',

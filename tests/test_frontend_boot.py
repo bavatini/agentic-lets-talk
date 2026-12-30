@@ -391,6 +391,33 @@ class FrontendBootTests(unittest.TestCase):
             css,
         )
 
+    def test_upload_button_uses_offline_svg_icon(self):
+        icon_path = ROOT / "src" / "frontend" / "assets" / "icons" / "upload.svg"
+        self.assertTrue(icon_path.is_file())
+        svg = icon_path.read_text(encoding="utf-8")
+        self.assertIn("<svg", svg)
+        self.assertIn('viewBox="0 -960 960 960"', svg)
+
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("--icon-upload:", css)
+        self.assertIn(
+            '[data-testid="stFileUploaderDropzone"] button [data-testid="stIconMaterial"]',
+            css,
+        )
+        before_selector = (
+            '[data-testid="stFileUploaderDropzone"] button '
+            '[data-testid="stMarkdownContainer"] p::before {'
+        )
+        start = css.index(before_selector)
+        end = css.index("}", start)
+        block = css[start:end]
+        self.assertIn("mask-image: var(--icon-upload);", block)
+
+        script = ui.build_browser_bridge_script()
+        self.assertIn("upload: '↑'", script)
+
 
 if __name__ == "__main__":
     unittest.main()

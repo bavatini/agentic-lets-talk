@@ -597,15 +597,38 @@ def _render_file_attachment(attachment: dict) -> None:
             _render_text_body()
 
 
+def _clarification_option_kind(option: dict) -> str:
+    raw_kind = str(option.get("icon") or option.get("kind") or "").strip().casefold()
+    if raw_kind in ("back", "backward", "prev", "previous"):
+        return "back"
+    if raw_kind in ("return", "refresh", "overview", "toc"):
+        return "return"
+    if raw_kind in ("forward", "next"):
+        return "forward"
+    label = str(option.get("label") or option.get("question") or "").strip().casefold()
+    if label.startswith(("mục trước", "phần trước", "các mục trước", "previous")):
+        return "back"
+    if label.startswith(("quay lại", "back to ")):
+        return "return"
+    return "forward"
+
+
 def _render_clarification_options(options: list[dict], message_index: int) -> None:
     for opt_idx, option in enumerate(options):
         label = option.get("label") or option.get("question") or ""
         prompt = option.get("question") or label
         if not label or not prompt:
             continue
+        kind = _clarification_option_kind(option)
+        if kind == "back":
+            button_key = f"clarify_back_{message_index}_{opt_idx}"
+        elif kind == "return":
+            button_key = f"clarify_return_{message_index}_{opt_idx}"
+        else:
+            button_key = f"clarify_{message_index}_{opt_idx}"
         if st.button(
             label,
-            key=f"clarify_{message_index}_{opt_idx}",
+            key=button_key,
             use_container_width=True,
         ):
             st.session_state.pending_question = prompt

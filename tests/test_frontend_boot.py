@@ -38,7 +38,7 @@ class FrontendBootTests(unittest.TestCase):
             self.assertEqual(light_resp.headers.get("cache-control"), "no-cache")
             light_html = light_resp.text
             self.assertIn("<title>Bavatini - Let's Talk</title>", light_html)
-            self.assertNotIn("<title>Streamlit</title>", light_html)
+            self.assertNotIn("<title>Bavatini</title>", light_html)
             self.assertIn('id="bavatini-favicon"', light_html)
             self.assertRegex(
                 light_html,
@@ -377,11 +377,15 @@ class FrontendBootTests(unittest.TestCase):
         self.assertIn("display: none !important;", block)
 
     def test_app_uses_poppins_font_with_vietnamese_fallback(self):
+        import re
+
         css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
             encoding="utf-8"
         )
-        self.assertIn("family=Poppins:", css)
-        self.assertIn("family=Be+Vietnam+Pro:", css)
+        self.assertNotIn("fonts.googleapis.com", css)
+        self.assertNotIn("fonts.gstatic.com", css)
+        self.assertIn("font-family: 'Poppins';", css)
+        self.assertIn("font-family: 'Be Vietnam Pro';", css)
         self.assertIn(
             '--font-body: "Poppins", "Be Vietnam Pro",',
             css,
@@ -390,6 +394,27 @@ class FrontendBootTests(unittest.TestCase):
             '--font-display: "Poppins", "Be Vietnam Pro",',
             css,
         )
+
+        font_files = re.findall(r'url\("/bavatini-fonts/([^"]+\.woff2)"\)', css)
+        self.assertEqual(len(font_files), 18)
+        fonts_dir = ROOT / "src" / "frontend" / "assets" / "fonts"
+        for fname in font_files:
+            fpath = fonts_dir / fname
+            self.assertTrue(fpath.is_file(), f"Missing font file: {fname}")
+            self.assertGreater(fpath.stat().st_size, 0)
+
+        client = TestClient(Starlette(routes=frontend_index.build_boot_routes()))
+        ok_resp = client.get("/bavatini-fonts/poppins-400-latin.woff2")
+        self.assertEqual(ok_resp.status_code, 200)
+        self.assertEqual(ok_resp.headers.get("content-type"), "font/woff2")
+        self.assertIn("immutable", ok_resp.headers.get("cache-control", ""))
+
+        for bad_path in (
+            "/bavatini-fonts/missing.woff2",
+            "/bavatini-fonts/..%2Findex.py",
+        ):
+            bad_resp = client.get(bad_path)
+            self.assertEqual(bad_resp.status_code, 404, bad_path)
 
     def test_upload_button_uses_offline_svg_icon(self):
         icon_path = ROOT / "src" / "frontend" / "assets" / "icons" / "upload.svg"
@@ -406,6 +431,14 @@ class FrontendBootTests(unittest.TestCase):
             '[data-testid="stFileUploaderDropzone"] button [data-testid="stIconMaterial"]',
             css,
         )
+        self.assertIn(
+            '[data-testid="stFileUploaderDropzone"] button span:has(> [data-testid="stIconMaterial"])',
+            css,
+        )
+        self.assertIn(
+            '[data-testid="stFileUploaderDropzone"] button[aria-label="Add files"] > div',
+            css,
+        )
         before_selector = (
             '[data-testid="stFileUploaderDropzone"] button '
             '[data-testid="stMarkdownContainer"] p::before {'
@@ -417,6 +450,76 @@ class FrontendBootTests(unittest.TestCase):
 
         script = ui.build_browser_bridge_script()
         self.assertIn("upload: '↑'", script)
+
+    def test_clarification_navigation_button_icons(self):
+        from src.frontend.components.converse import _clarification_option_kind
+
+        for label in ("Mục tiếp: 8. BẢN THUYẾT MINH", "Next: 8. Notes", "1. Mục lục"):
+            self.assertEqual(_clarification_option_kind({"label": label}), "forward")
+        for label in (
+            "Mục trước: 6. BÁO CÁO KẾT QUẢ",
+            "Phần trước (1/3)",
+            "Các mục trước (1–5)",
+            "Previous: 6. Results",
+            "Previous part (1 of 3)",
+        ):
+            self.assertEqual(_clarification_option_kind({"label": label}), "back")
+        for label in ("Quay lại mục lục", "Quay lại tổng quan", "Back to overview"):
+            self.assertEqual(_clarification_option_kind({"label": label}), "return")
+
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
+            encoding="utf-8"
+        )
+        for token in (
+            "--icon-nav-forward:",
+            "--icon-nav-backward:",
+            "--icon-nav-return:",
+            '[class*="st-key-clarify_"] button::before',
+            '[class*="st-key-clarify_back_"] button::before',
+            '[class*="st-key-clarify_return_"] button::before',
+            "mask-image: var(--icon-nav-forward);",
+            "mask-image: var(--icon-nav-backward);",
+            "mask-image: var(--icon-nav-return);",
+        ):
+            self.assertIn(token, css)
+
+        icons_dir = ROOT / "src" / "frontend" / "assets" / "icons"
+        for icon_name in ("nav_forward.svg", "nav_backward.svg", "nav_return.svg"):
+            icon_path = icons_dir / icon_name
+            self.assertTrue(icon_path.is_file(), f"Missing icon: {icon_name}")
+            self.assertIn("<svg", icon_path.read_text(encoding="utf-8"))
+
+    def test_all_css_icons_have_local_offline_svg_files(self):
+        import re
+        import xml.etree.ElementTree as ET
+
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
+            encoding="utf-8"
+        )
+        icon_names = re.findall(r"^\s*--icon-([a-z0-9-]+):", css, flags=re.M)
+        self.assertGreaterEqual(len(icon_names), 29)
+        icons_dir = ROOT / "src" / "frontend" / "assets" / "icons"
+        for name in icon_names:
+            svg_path = icons_dir / f"{name.replace('-', '_')}.svg"
+            self.assertTrue(svg_path.is_file(), f"Missing offline SVG: {svg_path.name}")
+            root = ET.fromstring(svg_path.read_text(encoding="utf-8"))
+            self.assertTrue(root.tag.endswith("svg"), f"Invalid SVG root in {svg_path.name}")
+
+        self.assertIn(
+            '[data-testid="stFileUploaderDropzone"] button[aria-label="Add files"]::before',
+            css,
+        )
+        self.assertIn("mask-image: var(--icon-add);", css)
+        self.assertIn(
+            '[data-testid="stExpander"] > details > summary [data-testid="stIconMaterial"]::before',
+            css,
+        )
+        self.assertIn("mask-image: var(--icon-chevron-right);", css)
+        self.assertIn("mask-image: var(--icon-chevron-down);", css)
+
+        script = ui.build_browser_bridge_script()
+        self.assertIn("add: '+'", script)
+        self.assertIn("chevron_right: '▸'", script)
 
 
 if __name__ == "__main__":

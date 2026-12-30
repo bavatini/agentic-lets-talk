@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from starlette.requests import Request
-from starlette.responses import HTMLResponse
+from starlette.responses import FileResponse, HTMLResponse, Response
 from starlette.routing import Route
 from streamlit.runtime.scriptrunner_utils.script_run_context import (
     get_script_run_ctx,
@@ -22,6 +22,8 @@ if PROJECT_ROOT not in sys.path:
 from src.frontend.app import render_app
 from src.frontend.components.ui import build_boot_html
 
+FONTS_DIR = Path(__file__).resolve().parent / "assets" / "fonts"
+
 
 async def _serve_boot_html(request: Request) -> HTMLResponse:
     theme = "dark" if request.cookies.get("bavatini-theme") == "dark" else "light"
@@ -31,10 +33,36 @@ async def _serve_boot_html(request: Request) -> HTMLResponse:
     )
 
 
+async def _serve_font(request: Request) -> Response:
+    filename = request.path_params.get("filename", "")
+    if (
+        not filename
+        or "/" in filename
+        or "\\" in filename
+        or ".." in filename
+        or not filename.endswith(".woff2")
+    ):
+        return Response(status_code=404)
+    fonts_root = FONTS_DIR.resolve()
+    font_path = (FONTS_DIR / filename).resolve()
+    try:
+        font_path.relative_to(fonts_root)
+    except ValueError:
+        return Response(status_code=404)
+    if not font_path.is_file():
+        return Response(status_code=404)
+    return FileResponse(
+        font_path,
+        media_type="font/woff2",
+        headers={"Cache-Control": "public, max-age=31536000, immutable"},
+    )
+
+
 def build_boot_routes() -> list[Route]:
     return [
         Route("/", _serve_boot_html, methods=["GET", "HEAD"]),
         Route("/index.html", _serve_boot_html, methods=["GET", "HEAD"]),
+        Route("/bavatini-fonts/{filename:str}", _serve_font, methods=["GET", "HEAD"]),
     ]
 
 

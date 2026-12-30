@@ -5,7 +5,12 @@ import re
 import threading
 
 from src.core.gateway import AIGateway
-from src.core.llm import get_llm_client, get_model_name
+from src.core.llm import (
+    get_llm_client,
+    get_model_name,
+    get_ocr_llm_client,
+    get_ocr_model_name,
+)
 from src.core.semantic import create_encoder, create_reranker
 from src.core.settings import (
     COLLECTION_NAME,
@@ -15,6 +20,7 @@ from src.core.settings import (
     LEARNED_DOCUMENT,
     POLICY_PROPOSALS_FILE,
     POLICIES_FILE,
+    get_ocr_reasoning_effort,
 )
 from src.documents.prompt_learner import load_prompts
 from src.documents.reader import (
@@ -130,7 +136,14 @@ class RAGPipeline:
         self.reranker = create_reranker()
         self.client = get_llm_client()
         self.model = get_model_name()
-        self.gateway = AIGateway(self.client, self.model)
+        self.gateway = AIGateway(self.client, self.model, purpose="chat")
+        self.ocr_model = get_ocr_model_name()
+        self.ocr_gateway = AIGateway(
+            get_ocr_llm_client(),
+            self.ocr_model,
+            default_reasoning_effort=get_ocr_reasoning_effort(),
+            purpose="ocr",
+        )
         self.dataset_sql = DatasetSqlTool()
         self.upload_store = ManualUploadStore()
         self.housekeeper = Housekeeper(

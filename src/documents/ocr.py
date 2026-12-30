@@ -4,14 +4,20 @@ import base64
 import io
 import json
 import re
+import threading
 import unicodedata
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 from pydantic import BaseModel, Field, ValidationError, field_validator
 
 from src.core.gateway import parse_json_object
 from src.core.issue_logging import get_issue_logger
+from src.core.settings import (
+    get_ocr_max_chunks,
+    get_ocr_pdf_text_first,
+    get_ocr_vision_detail,
+)
 from src.core.text_utils import (
     TABLE_SEP_CELL_PATTERN as _TABLE_SEP_CELL_PATTERN,
     format_gfm_row as _format_gfm_row,
@@ -26,6 +32,20 @@ issue_logger = get_issue_logger()
 
 class EmptyDocumentExtractionError(ValueError):
     """Raised when a document contains no extractable text or Q&A content."""
+
+
+class ExtractionCancelledError(RuntimeError):
+    """Raised when an extraction is cancelled or aborted."""
+
+
+class _CancelToken:
+    """Combines an optional caller cancel_event with a sibling abort_event."""
+
+    def __init__(self, *events: threading.Event | None):
+        self._events = [ev for ev in events if ev is not None]
+
+    def is_set(self) -> bool:
+        return any(ev.is_set() for ev in self._events)
 
 
 class ExtractedSection(BaseModel):
@@ -116,6 +136,120 @@ _PDF_CHUNK_MAX_BYTES = 6 * 1024 * 1024
 _PDF_CHUNK_TRIGGER_PAGES = 6
 _PDF_CHUNK_TRIGGER_BYTES = 2 * 1024 * 1024
 _PDF_CHUNK_MAX_WORKERS = 3
+_PDF_TEXT_MIN_CHARS_PER_PAGE = 80
+_PDF_TEXT_MIN_PAGE_RATIO = 0.7
+_PDF_TEXT_MIN_TOTAL_CHARS = 120
+_PDF_TEXT_MAX_GARBLED_RATIO = 0.1
+
+
+def _is_clean_extracted_text(text: str) -> bool:
+    stripped = text.strip()
+    if len(stripped) < _PDF_TEXT_MIN_CHARS_PER_PAGE:
+        return False
+    garbled = sum(
+        1
+        for ch in stripped
+        if ch == "\ufffd" or (ord(ch) < 32 and ch not in "\n\r\t")
+    )
+    return (garbled / len(stripped)) <= _PDF_TEXT_MAX_GARBLED_RATIO
+
+
+def _extract_pdf_page_texts(content: bytes) -> list[str] | None:
+    try:
+        from pypdf import PdfReader
+    except ImportError:
+        return None
+    try:
+        reader = PdfReader(io.BytesIO(content))
+        return [_normalize_unicode(page.extract_text() or "") for page in reader.pages]
+    except Exception:
+        return None
+
+
+def _pages_have_usable_text(page_texts: list[str] | None) -> bool:
+    if not page_texts:
+        return False
+    total_chars = sum(len(text.strip()) for text in page_texts)
+    if total_chars < _PDF_TEXT_MIN_TOTAL_CHARS:
+        return False
+    clean_pages = sum(1 for text in page_texts if _is_clean_extracted_text(text))
+    return (clean_pages / len(page_texts)) >= _PDF_TEXT_MIN_PAGE_RATIO
+
+
+def _build_document_from_pdf_text(
+    page_texts: list[str],
+    filename: str,
+    category: str,
+    start_page: int = 1,
+) -> ExtractedDatasetDocument:
+    stem = _normalize_unicode(Path(filename).stem).strip() or "upload"
+    non_empty_lines = [
+        line.strip()
+        for page in page_texts
+        for line in page.splitlines()
+        if line.strip()
+    ]
+    title = stem
+    for line in non_empty_lines[:15]:
+        if 3 <= len(line) <= 120 and not re.fullmatch(r"[\d\s./-]+", line):
+            title = line
+            break
+    summary_source = re.sub(r"\s+", " ", " ".join(non_empty_lines[:20])).strip()
+    summary = summary_source[:400]
+
+    sections: list[dict] = []
+    current_pages: list[str] = []
+    group_start = start_page
+    group_end = start_page
+    current_len = 0
+
+    def _flush() -> None:
+        nonlocal current_pages, current_len
+        if not current_pages:
+            return
+        body = "\n\n".join(current_pages).strip()
+        if not body:
+            current_pages = []
+            current_len = 0
+            return
+        if len(page_texts) == 1:
+            heading = title[:200]
+        elif group_start == group_end:
+            heading = f"Page {group_start}"
+        else:
+            heading = f"Pages {group_start}\u2013{group_end}"
+        sections.append({"heading": heading, "content": body})
+        current_pages = []
+        current_len = 0
+
+    for offset, raw_text in enumerate(page_texts):
+        cleaned = raw_text.strip()
+        if not cleaned:
+            continue
+        page_num = start_page + offset
+        addition_len = len(cleaned) + (2 if current_pages else 0)
+        if current_pages and (current_len + addition_len > 18000):
+            _flush()
+        if not current_pages:
+            group_start = page_num
+        group_end = page_num
+        current_pages.append(cleaned)
+        current_len += len(cleaned) + (2 if len(current_pages) > 1 else 0)
+    _flush()
+
+    payload = {
+        "record_key": stem,
+        "title": title,
+        "category": category,
+        "effective_date": None,
+        "summary": summary,
+        "sections": sections,
+        "qa_pairs": [],
+    }
+    normalized = _normalize_extracted_payload(payload, filename, category)
+    document = ExtractedDatasetDocument.model_validate(normalized)
+    document.category = category
+    return document
 
 
 def _split_pdf_chunks(
@@ -644,6 +778,7 @@ def _extract_single_document(
     user_prompt_template: str,
     retry_reminder: str,
     page_range_note: str | None = None,
+    cancel_event=None,
 ) -> ExtractedDatasetDocument:
     prompt = user_prompt_template.replace("{category}", repr(category))
     if media_type in TEXT_MEDIA_TYPES or filename.lower().endswith(
@@ -666,7 +801,7 @@ def _extract_single_document(
                 "type": "image_url",
                 "image_url": {
                     "url": f"data:{media_type};base64,{encoded}",
-                    "detail": "high",
+                    "detail": get_ocr_vision_detail(),
                 },
             },
         ]
@@ -698,6 +833,8 @@ def _extract_single_document(
     for attempt_index, (attempt_content, max_tokens, temperature, response_format) in enumerate(
         attempts, start=1
     ):
+        if cancel_event is not None and cancel_event.is_set():
+            raise ExtractionCancelledError("Extraction cancelled.")
         response = gateway.complete(
             messages=[
                 {"role": "system", "content": system_prompt},
@@ -741,31 +878,93 @@ def extract_dataset_document(
     media_type: str,
     content: bytes,
     category: str,
+    cancel_event=None,
 ) -> ExtractedDatasetDocument:
     """Extract a document into structured body sections and Q&A pairs."""
+    if cancel_event is not None and cancel_event.is_set():
+        raise ExtractionCancelledError("Extraction cancelled.")
+
+    is_pdf = media_type == "application/pdf" or filename.lower().endswith(".pdf")
+    page_texts: list[str] | None = None
+    if is_pdf and get_ocr_pdf_text_first():
+        page_texts = _extract_pdf_page_texts(content)
+        if _pages_have_usable_text(page_texts):
+            assert page_texts is not None
+            issue_logger.info(
+                "Extracted digital PDF %s locally via pypdf (%d pages, 0 LLM calls)",
+                filename,
+                len(page_texts),
+            )
+            return _build_document_from_pdf_text(page_texts, filename, category)
+
     system_prompt, user_prompt_template, retry_reminder = load_extraction_prompt(
         category=category
     )
-    if media_type == "application/pdf" or filename.lower().endswith(".pdf"):
+    if is_pdf:
         chunks = _split_pdf_chunks(content)
         if chunks and len(chunks) > 1:
             total_pages = chunks[-1][1]
+            chunk_local_texts: list[list[str] | None] = []
+            vision_chunk_count = 0
+            for start_page, end_page, _chunk_bytes in chunks:
+                if page_texts is not None:
+                    slice_texts = page_texts[start_page - 1 : end_page]
+                    if _pages_have_usable_text(slice_texts):
+                        chunk_local_texts.append(slice_texts)
+                        continue
+                chunk_local_texts.append(None)
+                vision_chunk_count += 1
+
+            max_chunks = get_ocr_max_chunks()
+            if vision_chunk_count > max_chunks:
+                raise ValueError(
+                    f"PDF requires {vision_chunk_count} OCR chunks, exceeding "
+                    f"OCR_MAX_CHUNKS={max_chunks}. Split the PDF into smaller files "
+                    "or increase OCR_MAX_CHUNKS."
+                )
+
             issue_logger.info(
-                "Splitting large PDF %s (%d pages, %.1f MB) into %d chunk(s)",
+                "Splitting large PDF %s (%d pages, %.1f MB) into %d chunk(s) (%d vision OCR)",
                 filename,
                 total_pages,
                 len(content) / (1024 * 1024),
                 len(chunks),
+                vision_chunk_count,
             )
 
-            def _run_chunk(entry: tuple[int, int, bytes]) -> ExtractedDatasetDocument | None:
+            abort_event = threading.Event()
+            combined_cancel = _CancelToken(cancel_event, abort_event)
+            root_error_lock = threading.Lock()
+            root_error: list[BaseException] = []
+
+            def _record_root_error(exc: BaseException) -> None:
+                if not isinstance(exc, ExtractionCancelledError):
+                    with root_error_lock:
+                        if not root_error:
+                            root_error.append(exc)
+                abort_event.set()
+
+            def _run_chunk(
+                idx: int,
+                entry: tuple[int, int, bytes],
+                local_slice: list[str] | None,
+            ) -> tuple[int, ExtractedDatasetDocument | None]:
+                if combined_cancel.is_set():
+                    raise ExtractionCancelledError("Extraction cancelled.")
                 start_page, end_page, chunk_bytes = entry
+                if local_slice is not None:
+                    return idx, _build_document_from_pdf_text(
+                        local_slice,
+                        filename,
+                        category,
+                        start_page=start_page,
+                    )
                 note = (
                     f"Page range: pages {start_page}-{end_page} of {total_pages}. "
                     "Extract ALL body content, tables, and Q&A from these pages verbatim."
                 )
                 try:
-                    return _extract_single_document(
+                    doc = _extract_single_document(
                         gateway,
                         filename,
                         media_type,
@@ -775,18 +974,49 @@ def extract_dataset_document(
                         user_prompt_template,
                         retry_reminder,
                         page_range_note=note,
+                        cancel_event=combined_cancel,
                     )
+                    return idx, doc
                 except ValueError as exc:
                     if isinstance(exc.__cause__, EmptyDocumentExtractionError) or (
                         "No extractable content" in str(exc)
                     ):
-                        return None
+                        return idx, None
+                    _record_root_error(exc)
+                    raise
+                except BaseException as exc:
+                    _record_root_error(exc)
                     raise
 
             max_workers = min(_PDF_CHUNK_MAX_WORKERS, len(chunks))
-            with ThreadPoolExecutor(max_workers=max_workers) as executor:
-                ordered_results = list(executor.map(_run_chunk, chunks))
-            chunk_docs = [doc for doc in ordered_results if doc is not None]
+            executor = ThreadPoolExecutor(max_workers=max_workers)
+            futures = [
+                executor.submit(_run_chunk, idx, entry, chunk_local_texts[idx])
+                for idx, entry in enumerate(chunks)
+            ]
+            ordered: dict[int, ExtractedDatasetDocument | None] = {}
+            failed = False
+            try:
+                for future in as_completed(futures):
+                    idx, doc = future.result()
+                    ordered[idx] = doc
+            except BaseException as exc:
+                failed = True
+                abort_event.set()
+                for pending in futures:
+                    pending.cancel()
+                executor.shutdown(wait=False, cancel_futures=True)
+                with root_error_lock:
+                    if root_error:
+                        raise root_error[0] from exc if root_error[0] is not exc else None
+                raise
+            finally:
+                if not failed:
+                    executor.shutdown(wait=True)
+
+            chunk_docs = [
+                ordered[idx] for idx in range(len(chunks)) if ordered.get(idx) is not None
+            ]
             if not chunk_docs:
                 raise ValueError("No extractable content found in this document.")
             return _merge_chunk_documents(chunk_docs, filename, category)
@@ -800,6 +1030,7 @@ def extract_dataset_document(
         system_prompt,
         user_prompt_template,
         retry_reminder,
+        cancel_event=cancel_event,
     )
 
 

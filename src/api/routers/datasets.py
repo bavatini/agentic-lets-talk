@@ -1,8 +1,11 @@
 """Manual OCR upload, inline editing, HITL review, file preview, and audit routes."""
 
 import asyncio
+import contextlib
 import hashlib
+import inspect
 import re
+import threading
 from pathlib import Path
 from urllib.parse import quote
 
@@ -13,7 +16,11 @@ from pydantic import BaseModel, Field
 
 from src.core.settings import MAX_UPLOAD_BYTES
 from src.core.text_utils import fold_vietnamese
-from src.documents.ocr import ExtractedDatasetDocument, extract_dataset_document
+from src.documents.ocr import (
+    ExtractedDatasetDocument,
+    ExtractionCancelledError,
+    extract_dataset_document,
+)
 
 router = APIRouter()
 
@@ -130,14 +137,64 @@ async def _stage_uploaded_file(
             )
 
     try:
-        extracted = await asyncio.to_thread(
-            conn.extract_dataset_document,
-            conn.get_engine().gateway,
-            file.filename or "upload",
-            media_type,
-            content,
-            normalized_category,
-        )
+        if request is not None and await request.is_disconnected():
+            raise HTTPException(
+                status_code=499,
+                detail="Upload extraction cancelled by client.",
+            )
+        engine = conn.get_engine()
+        ocr_gw = getattr(engine, "__dict__", {}).get("ocr_gateway")
+        gateway = ocr_gw if ocr_gw is not None else engine.gateway
+        cancel_event = threading.Event()
+        watch_task: asyncio.Task | None = None
+        if request is not None:
+            async def _watch_disconnect() -> None:
+                while not cancel_event.is_set():
+                    await asyncio.sleep(0.25)
+                    if await request.is_disconnected():
+                        cancel_event.set()
+                        return
+
+            watch_task = asyncio.create_task(_watch_disconnect())
+
+        extract_fn = conn.extract_dataset_document
+        accepts_cancel = False
+        try:
+            params = inspect.signature(extract_fn).parameters
+            accepts_cancel = "cancel_event" in params or any(
+                param.kind == inspect.Parameter.VAR_KEYWORD
+                for param in params.values()
+            )
+        except (TypeError, ValueError):
+            accepts_cancel = False
+
+        try:
+            if accepts_cancel:
+                extracted = await asyncio.to_thread(
+                    extract_fn,
+                    gateway,
+                    file.filename or "upload",
+                    media_type,
+                    content,
+                    normalized_category,
+                    cancel_event=cancel_event,
+                )
+            else:
+                extracted = await asyncio.to_thread(
+                    extract_fn,
+                    gateway,
+                    file.filename or "upload",
+                    media_type,
+                    content,
+                    normalized_category,
+                )
+        finally:
+            cancel_event.set()
+            if watch_task is not None:
+                watch_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await watch_task
+
         if request is not None and await request.is_disconnected():
             raise HTTPException(
                 status_code=499,
@@ -149,6 +206,11 @@ async def _stage_uploaded_file(
             extracted,
             media_type=media_type,
         )
+    except ExtractionCancelledError as exc:
+        raise HTTPException(
+            status_code=499,
+            detail="Upload extraction cancelled by client.",
+        ) from exc
     except HTTPException:
         raise
     except ValueError as exc:
@@ -189,6 +251,7 @@ async def create_dataset_import(
     summary="OCR and stage multiple manual dataset uploads for review",
 )
 async def create_dataset_imports_batch(
+    request: Request,
     files: list[UploadFile] = File(...),
     category: str = Form(..., min_length=1, max_length=100),
     allow_duplicate: bool = Form(default=True),
@@ -200,10 +263,18 @@ async def create_dataset_imports_batch(
     succeeded = 0
     failed = 0
     for file in files:
+        if await request.is_disconnected():
+            raise HTTPException(
+                status_code=499,
+                detail="Upload extraction cancelled by client.",
+            )
         filename = file.filename or "upload"
         try:
             staged = await _stage_uploaded_file(
-                file, normalized_category, allow_duplicate=allow_duplicate
+                file,
+                normalized_category,
+                allow_duplicate=allow_duplicate,
+                request=request,
             )
         except HTTPException as exc:
             failed += 1

@@ -18,6 +18,16 @@ DEFAULT_API_PORT = 8001
 DEFAULT_STREAMLIT_PORT = 8501
 DEFAULT_MAX_UPLOAD_MB = 50
 DEFAULT_FRONTEND_MAX_UPLOAD_MB = 200
+DEFAULT_LLM_MAX_RETRIES = 0
+DEFAULT_OCR_VISION_DETAIL = "auto"
+DEFAULT_OCR_REASONING_EFFORT = "none"
+DEFAULT_OCR_MAX_CHUNKS = 25
+DEFAULT_OCR_PDF_TEXT_FIRST = True
+
+_VALID_OCR_VISION_DETAILS = ("low", "auto", "high")
+_VALID_OCR_REASONING_EFFORTS = ("none", "minimal", "low", "medium", "high")
+_TRUE_BOOL_VALUES = ("1", "true", "yes", "on")
+_FALSE_BOOL_VALUES = ("0", "false", "no", "off")
 
 
 def _parse_port(env_name: str, default: int) -> int:
@@ -91,6 +101,77 @@ def get_frontend_max_upload_mb() -> int:
     return limit_mb
 
 
+def get_llm_max_retries() -> int:
+    raw = os.environ.get("LLM_MAX_RETRIES", "").strip()
+    if not raw:
+        return DEFAULT_LLM_MAX_RETRIES
+    try:
+        retries = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"LLM_MAX_RETRIES must be an integer between 0 and 5, got {raw!r}"
+        ) from exc
+    if not (0 <= retries <= 5):
+        raise ValueError(
+            f"LLM_MAX_RETRIES must be an integer between 0 and 5, got {raw!r}"
+        )
+    return retries
+
+
+def get_ocr_vision_detail() -> str:
+    raw = os.environ.get("OCR_VISION_DETAIL", "").strip().lower()
+    if not raw:
+        return DEFAULT_OCR_VISION_DETAIL
+    if raw not in _VALID_OCR_VISION_DETAILS:
+        raise ValueError(
+            f"OCR_VISION_DETAIL must be one of {_VALID_OCR_VISION_DETAILS}, got {raw!r}"
+        )
+    return raw
+
+
+def get_ocr_reasoning_effort() -> str | None:
+    raw = os.environ.get("OCR_REASONING_EFFORT", "").strip().lower()
+    if not raw:
+        return DEFAULT_OCR_REASONING_EFFORT
+    if raw in ("off", "default"):
+        return None
+    if raw not in _VALID_OCR_REASONING_EFFORTS:
+        raise ValueError(
+            f"OCR_REASONING_EFFORT must be one of {_VALID_OCR_REASONING_EFFORTS}, 'off', or 'default', got {raw!r}"
+        )
+    return raw
+
+
+def get_ocr_max_chunks() -> int:
+    raw = os.environ.get("OCR_MAX_CHUNKS", "").strip()
+    if not raw:
+        return DEFAULT_OCR_MAX_CHUNKS
+    try:
+        max_chunks = int(raw)
+    except ValueError as exc:
+        raise ValueError(
+            f"OCR_MAX_CHUNKS must be an integer between 1 and 200, got {raw!r}"
+        ) from exc
+    if not (1 <= max_chunks <= 200):
+        raise ValueError(
+            f"OCR_MAX_CHUNKS must be an integer between 1 and 200, got {raw!r}"
+        )
+    return max_chunks
+
+
+def get_ocr_pdf_text_first() -> bool:
+    raw = os.environ.get("OCR_PDF_TEXT_FIRST", "").strip().lower()
+    if not raw:
+        return DEFAULT_OCR_PDF_TEXT_FIRST
+    if raw in _TRUE_BOOL_VALUES:
+        return True
+    if raw in _FALSE_BOOL_VALUES:
+        return False
+    raise ValueError(
+        f"OCR_PDF_TEXT_FIRST must be a boolean value, got {raw!r}"
+    )
+
+
 def get_api_url() -> str:
     explicit = os.environ.get("API_URL", "").strip().rstrip("/")
     if explicit:
@@ -145,6 +226,7 @@ PROMPTS_DIR = DATA_DIR / "prompts"
 INDEX_DIR = DATA_DIR / "index_store"
 REVIEW_FILE = DATA_DIR / "review_queue.jsonl"
 FEEDBACK_FILE = DATA_DIR / "feedback.jsonl"
+LLM_USAGE_LOG_FILE = DATA_DIR / "llm_usage.jsonl"
 LEARNED_DOCUMENT = FAQ_DATASET_DIR / "product" / "reviewed_answers.txt"
 CHROMA_PATH = str(INDEX_DIR / "chroma_db")
 CHUNKS_PATH = INDEX_DIR / "chunks.pkl"

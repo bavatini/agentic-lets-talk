@@ -376,6 +376,21 @@ class FrontendBootTests(unittest.TestCase):
         self.assertIn("content: none !important;", block)
         self.assertIn("display: none !important;", block)
 
+    def test_app_uses_poppins_font_with_vietnamese_fallback(self):
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
+            encoding="utf-8"
+        )
+        self.assertIn("family=Poppins:", css)
+        self.assertIn("family=Be+Vietnam+Pro:", css)
+        self.assertIn(
+            '--font-body: "Poppins", "Be Vietnam Pro",',
+            css,
+        )
+        self.assertIn(
+            '--font-display: "Poppins", "Be Vietnam Pro",',
+            css,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

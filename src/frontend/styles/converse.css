@@ -1,8 +1,8 @@
-@import url("https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap");
+@import url("https://fonts.googleapis.com/css2?family=Be+Vietnam+Pro:wght@400;500;600;700&family=Poppins:wght@400;500;600;700;800&display=swap");
 
 :root {
-    --font-body: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
-    --font-display: "Plus Jakarta Sans", var(--font-body);
+    --font-body: "Poppins", "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    --font-display: "Poppins", "Be Vietnam Pro", var(--font-body);
     --sidebar-width: 340px;
     --sidebar-min-width: 260px;
     --chat-max-width: clamp(620px, 46vw, 900px);
@@ -133,6 +133,23 @@ html,
 body,
 [class*="css"] {
     color: var(--text);
+    font-family: var(--font-body);
+}
+
+[data-testid="stAppViewContainer"],
+[data-testid="stSidebar"],
+[data-testid="stMarkdownContainer"],
+[data-testid="stMarkdownContainer"] p,
+[data-testid="stMarkdownContainer"] li,
+[data-testid="stMarkdownContainer"] h1,
+[data-testid="stMarkdownContainer"] h2,
+[data-testid="stMarkdownContainer"] h3,
+[data-testid="stMarkdownContainer"] h4,
+[data-testid="stMarkdownContainer"] table,
+button,
+input,
+textarea,
+select {
     font-family: var(--font-body);
 }
 

@@ -232,7 +232,8 @@
       "can you read",
       "bạn tên gì",
       "bạn là ai",
-      "bạn giỏi toán không"
+      "why can you not sing",
+      "pls make a poem"
     ],
     "answers": {
       "if you were created in 2026, you get the current year then subtract the created year, you are 1 year old": "That is a logical way to calculate age! How can I assist you today?",
@@ -249,7 +250,8 @@
       "can you read": "Yes, I can read and process your text! How can I assist you today?",
       "bạn tên gì": "Mình là trợ lý thông minh luôn sẵn sàng hỗ trợ bạn. Bạn cần mình giúp gì hôm nay?",
       "bạn là ai": "Tôi là trợ lý thông minh được thiết kế để hỗ trợ bạn. Bạn cần giúp gì hôm nay?",
-      "bạn giỏi toán không": "Mình có thể hỗ trợ bạn tính toán và giải các bài toán cơ bản. Bạn cần mình giúp bài toán nào không?"
+      "why can you not sing": "I'm a text-based AI without a physical voice, so I can't sing out loud. However, I'd be happy to help write song lyrics or poems for you!",
+      "pls make a poem": "I am focused on helping you with product and account questions. Let me know how I can assist you with those!"
     }
   },
   "noise": {

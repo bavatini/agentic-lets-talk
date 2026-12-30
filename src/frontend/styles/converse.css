@@ -4219,7 +4219,9 @@ body[data-theme="dark"] .st-key-knowledge_upload_drawer button:disabled {
 }
 
 body[data-theme="dark"] .st-key-knowledge_upload_drawer button svg,
-body[data-theme="dark"] .st-key-knowledge_upload_drawer button span {
+body[data-theme="dark"] .st-key-knowledge_upload_drawer button span,
+body[data-theme="dark"] .st-key-knowledge_upload_drawer button p,
+body[data-theme="dark"] .st-key-knowledge_upload_drawer button [data-testid="stMarkdownContainer"] {
     color: inherit !important;
 }
 
@@ -4424,7 +4426,7 @@ body[data-theme="dark"] .st-key-close_knowledge_upload_drawer button:disabled {
 }
 
 body[data-theme="dark"] .upload-cancel-confirm-text {
-    color: var(--danger-strong);
+    color: var(--danger-inverse);
 }
 
 body[data-theme="dark"] .st-key-cancel_dataset_extraction button,
@@ -4435,16 +4437,16 @@ body[data-theme="dark"] .st-key-dismiss_cancel_dataset_extraction button {
 }
 
 body[data-theme="dark"] .st-key-confirm_cancel_dataset_extraction button {
-    border-color: var(--danger) !important;
-    background: var(--danger-soft) !important;
-    color: var(--danger-strong) !important;
+    border-color: var(--danger-inverse) !important;
+    background: rgba(220, 38, 38, 0.22) !important;
+    color: var(--danger-inverse-hover) !important;
 }
 
 body[data-theme="dark"] .st-key-cancel_dataset_extraction button:hover:not(:disabled),
 body[data-theme="dark"] .st-key-cancel_dataset_extraction button:focus-visible {
-    border-color: var(--danger) !important;
-    background: var(--danger-soft) !important;
-    color: var(--danger-strong) !important;
+    border-color: var(--danger-inverse) !important;
+    background: rgba(220, 38, 38, 0.22) !important;
+    color: var(--danger-inverse-hover) !important;
 }
 
 body[data-theme="dark"] .st-key-confirm_cancel_dataset_extraction button:hover:not(:disabled),

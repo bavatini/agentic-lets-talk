@@ -521,6 +521,36 @@ class FrontendBootTests(unittest.TestCase):
         self.assertIn("add: '+'", script)
         self.assertIn("chevron_right: '▸'", script)
 
+    def test_dark_mode_upload_cancel_confirm_button_contrast(self):
+        css = (ROOT / "src" / "frontend" / "styles" / "converse.css").read_text(
+            encoding="utf-8"
+        )
+        inherit_anchor = (
+            'body[data-theme="dark"] .st-key-knowledge_upload_drawer button p,'
+        )
+        self.assertIn(inherit_anchor, css)
+        inherit_start = css.index(inherit_anchor)
+        inherit_end = css.index("}", inherit_start)
+        inherit_block = css[inherit_start:inherit_end]
+        self.assertIn(
+            'body[data-theme="dark"] .st-key-knowledge_upload_drawer button '
+            '[data-testid="stMarkdownContainer"]',
+            inherit_block,
+        )
+        self.assertIn("color: inherit !important;", inherit_block)
+
+        confirm_selector = (
+            'body[data-theme="dark"] .st-key-confirm_cancel_dataset_extraction button {'
+        )
+        confirm_start = css.index(confirm_selector)
+        confirm_end = css.index("}", confirm_start)
+        confirm_block = css[confirm_start:confirm_end]
+        self.assertIn("border-color: var(--danger-inverse) !important;", confirm_block)
+        self.assertIn("background: rgba(220, 38, 38, 0.22) !important;", confirm_block)
+        self.assertIn("color: var(--danger-inverse-hover) !important;", confirm_block)
+        self.assertNotIn("var(--danger-soft)", confirm_block)
+        self.assertNotIn("var(--danger-strong)", confirm_block)
+
 
 if __name__ == "__main__":
     unittest.main()
